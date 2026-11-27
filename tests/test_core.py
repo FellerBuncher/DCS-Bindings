@@ -1,0 +1,431 @@
+"""Core tests against a synthetic DCS tree (no real installation needed)."""
+import json
+import zipfile
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+from dcskb.core import images, installer, luatable
+from dcskb.core.detect import connected_devices, detect_installations
+from dcskb.core.gripmap import suggest, translate
+from dcskb.core.guide import build_labels
+from dcskb.core.hardware import HardwareDatabase, Item
+from dcskb.core.models import Binding, DcsInstallation, Module
+from dcskb.core.naming import key_label
+from dcskb.core.parser import Scanner, apply_diff
+from dcskb.core.render import PageSet, Row, render_pages
+from dcskb.core.service import KneeboardService
+from dcskb.core.storage import Config
+
+GUID = "{11111111-2222-3333-4444-555555555555}"
+STICK = f"Joystick - HOTAS Warthog {GUID}"
+
+DIFF = """local diff = {
+    ["keyDiffs"] = {
+        ["d1"] = { ["name"] = "Weapon Release", ["added"] = { [1] = { ["key"] = "JOY_BTN2" } } },
+        ["d2"] = { ["name"] = "Trim Up", ["added"] = { [1] = { ["key"] = "JOY_BTN5",
+                     ["reformers"] = { [1] = "JOY_BTN4" } } } },
+        ["d3"] = { ["name"] = "Old Default", ["removed"] = { [1] = { ["key"] = "JOY_BTN1" } } },
+    },
+}
+return diff
+"""
+
+DEFAULT_LUA = r"""
+local cockpit = folder.."../../../Cockpit/"
+dofile(cockpit.."devices.lua")
+return {
+  keyCommands = {
+    {combos = {{key = 'JOY_BTN1'}}, down = iCommandX, name = _('Old Default'), category = _('HOTAS')},
+    {combos = {{key = 'JOY_BTN7'}}, down = devices.THING + 1, name = _('Lights 10\%'), category = _('HOTAS')},
+    {combos = {{key = 'JOY_BTN_POV1_U'}}, name = _('View Up'), category = _('View')},
+    {name = _('Unbound'), category = {_('HOTAS')}},
+  },
+  axisCommands = {
+    {combos = defaultDeviceAssignmentFor('roll'), action = iCommandPlaneRoll, name = _('Roll')},
+  },
+}
+"""
+
+
+@pytest.fixture
+def dcs(tmp_path):
+    saved = tmp_path / "Saved Games" / "DCS"
+    joystick = saved / "Config" / "Input" / "FA-18C_hornet" / "joystick"
+    joystick.mkdir(parents=True)
+    (joystick / f"{STICK}.diff.lua").write_text(DIFF)
+    (joystick / f"Broken Thing {GUID}.diff.lua").write_text("local diff = {{{")
+    (joystick / "Template Only.diff.lua").write_text(DIFF)
+    (joystick / f"3Dconnexion KMJ Emulator {GUID}.diff.lua").write_text(DIFF)
+
+    install = tmp_path / "DCS World"
+    profile = install / "Mods" / "aircraft" / "FA-18C"
+    (profile / "Input" / "FA-18C" / "joystick").mkdir(parents=True)
+    (profile / "entry.lua").write_text(
+        "InputProfiles =\n{\n ['FA-18C_hornet'] = current_mod_path .. '/Input/FA-18C/',\n}\n")
+    (profile / "Input" / "FA-18C" / "joystick" / "default.lua").write_text(DEFAULT_LUA)
+    return DcsInstallation("DCS", saved, install)
+
+
+def actions(module, key):
+    return {(b.key, b.action, b.source) for b in module.bindings[key]}
+
+
+def test_lua_data_parser():
+    table = luatable.parse('return {a = 1, ["b"] = {"x", -2.5, true}, } -- c')
+    assert table["a"] == 1
+    assert luatable.as_list(table["b"]) == ["x", -2.5, True]
+    with pytest.raises(luatable.LuaParseError):
+        luatable.parse('return os.execute("calc")')
+
+
+def test_diff_moves_combo_away_from_default():
+    commands = [{"name": "A", "category": "", "combos": [{"key": "JOY_BTN1", "reformers": ()}]},
+                {"name": "B", "category": "", "combos": []}]
+    apply_diff(commands, {"x": {"name": "B", "added": {1: {"key": "JOY_BTN1"}}}})
+    assert commands[0]["combos"] == []
+    assert commands[1]["combos"][0]["key"] == "JOY_BTN1"
+
+
+def test_scan_merges_defaults_and_survives_bad_files(dcs):
+    result = Scanner(dcs).scan()
+    module = result.modules[0]
+    assert (module.name, module.kneeboard_id) == ("F/A-18C", "FA-18C_hornet")
+    broken = f"Broken Thing {GUID}"
+    assert sorted(module.bindings) == [broken, STICK]    # template and emulator skipped
+    assert any("corrupted" in w for w in result.warnings)
+    assert {b.source for b in module.bindings[broken]} == {"default"}   # recovery
+    found = actions(module, STICK)
+    assert ("JOY_BTN2", "Weapon Release", "user") in found
+    assert ("JOY_BTN7", r"Lights 10\%", "default") in found or \
+        ("JOY_BTN7", "Lights 10%", "default") in found
+    assert ("JOY_X", "Roll", "default") in found
+    assert not any(a in ("Old Default", "View Up", "Unbound") for _, a, _ in found)
+    modified = next(b for b in module.bindings[STICK] if b.action == "Trim Up")
+    assert modified.modifiers == ("JOY_BTN4",)
+
+
+def test_scan_without_install_folder(dcs):
+    dcs.install_dir = None
+    module = Scanner(dcs).scan().modules[0]
+    assert {b.source for b in module.bindings[STICK]} == {"user"}
+
+
+def test_lua_sandbox_cannot_reach_system(dcs, tmp_path):
+    marker = tmp_path / "owned.txt"
+    default = dcs.install_dir / "Mods/aircraft/FA-18C/Input/FA-18C/joystick/default.lua"
+    default.write_text(f"io.open([[{marker}]], 'w') os.execute('calc') python.eval('1') "
+                       "return {keyCommands = {}}")
+    Scanner(dcs).scan()
+    assert not marker.exists()
+
+
+def test_missing_installation_and_log(tmp_path):
+    assert detect_installations(tmp_path) == []
+    assert connected_devices(DcsInstallation("DCS", tmp_path)) is None
+    result = Scanner(DcsInstallation("DCS", tmp_path, None)).scan()
+    assert result.modules == [] and result.warnings
+
+
+def test_hardware_identification():
+    database = HardwareDatabase()
+    assert database.identify("Joystick - HOTAS Warthog").id == "tm_warthog_stick"
+    assert database.identify("Throttle - HOTAS Warthog").kind == "throttle"
+    assert database.identify("F16 MFD 2").kind == "mfd"
+    assert database.identify("LEFT VPC Rotor TCS PLUS").slot == "collective"
+    assert database.identify("Generic   USB  Joystick") is None
+    base = database.identify("WINWING Orion Joystick Base 2 + JGRIP-F16")
+    assert database.suggest_grip(base, "WINWING Orion Joystick Base 2 + JGRIP-F16") == "grip_ww_f16ex"
+
+
+def test_bad_hardware_pack_is_ignored(tmp_path):
+    (tmp_path / "bad.json").write_text('{"components": [{"id": "x", "name": "x", "match": ["("]}]}')
+    database = HardwareDatabase(tmp_path)
+    assert database.warnings and "x" not in database.components
+
+
+def test_corrupt_config_is_backed_up(tmp_path):
+    (tmp_path / "config.json").write_text("{not json")
+    config = Config(tmp_path)
+    assert config.warning and config["theme"] == "dark"
+    assert list(tmp_path.glob("config.corrupt-*.json"))
+    config.save()
+    assert json.loads((tmp_path / "config.json").read_text())["schema"] == 1
+
+
+def test_installer_never_overwrites_without_choice(tmp_path):
+    source = tmp_path / "new.png"
+    source.write_bytes(b"new")
+    target = tmp_path / "kb" / "page.png"
+    target.parent.mkdir()
+    target.write_bytes(b"old")
+    manifest = tmp_path / "installed.json"
+
+    items = installer.plan([(source, target)])
+    assert items[0].status == "conflict" and items[0].resolution == installer.SKIP
+    assert installer.execute(items, manifest)["skipped"] and target.read_bytes() == b"old"
+
+    items[0].resolution = installer.RENAME
+    installer.execute(items, manifest)
+    assert (target.parent / "page (2).png").read_bytes() == b"new"
+    assert target.read_bytes() == b"old"
+
+    items[0].resolution = installer.REPLACE
+    assert installer.execute(items, manifest)["replaced"] and target.read_bytes() == b"new"
+    assert installer.stale_files(manifest, {target.parent}, set()).count(target) == 1
+    target.write_bytes(b"user edit")
+    assert target not in installer.stale_files(manifest, {target.parent}, set())
+
+
+def test_installer_file_appearing_after_plan_is_kept(tmp_path):
+    source = tmp_path / "a.png"
+    source.write_bytes(b"a")
+    items = installer.plan([(source, tmp_path / "b.png")])
+    (tmp_path / "b.png").write_bytes(b"late")
+    assert installer.execute(items, tmp_path / "m.json")["skipped"]
+    assert (tmp_path / "b.png").read_bytes() == b"late"
+
+
+def test_end_to_end_generate_and_install(dcs, tmp_path):
+    config = Config(tmp_path / "home")
+    config["output_dir"] = str(tmp_path / "out")
+    service = KneeboardService(config)
+    service.installations = [dcs]
+    service.run_scan(dcs, log=lambda m: None)
+    module = service.scan.modules[0]
+
+    results = service.generate([module], log=lambda m: None)
+    assert results[0].files and len(results[0].files) == len(results[0].labels)
+    with Image.open(results[0].files[0]) as page:
+        assert page.size == (1536, 2048)
+    text = (tmp_path / "out" / "GripAssignments.txt").read_text()
+    assert "F/A-18C\nStick Grip: TM Warthog Grip\nCollective Grip: None" in text
+
+    unrelated = tmp_path / "out" / "FA-18C_hornet" / "my notes.png"
+    unrelated.write_bytes(b"keep")
+    service.generate([module], log=lambda m: None)
+    assert unrelated.read_bytes() == b"keep"
+
+    plan = service.install_plan(results)
+    installer.execute(plan, service.install_manifest)
+    assert list((dcs.kneeboard_dir / "FA-18C_hornet").glob("DCSKB_*.png"))
+    assert {i.status for i in service.install_plan(results)} == {"identical"}
+
+    device = service.scan.devices[STICK]
+    service.set_grip(module, device, "grip_virpil_alpha_prime")
+    profile = service.profile(module, device)
+    assert profile.controls == {} and profile.layout == ""   # not the factory grip
+    assert "Virpil Alpha Prime" in service.grip_assignment_text([module])
+    assert Config(tmp_path / "home")["grips"]["FA-18C_hornet"][STICK] == "grip_virpil_alpha_prime"
+
+
+def test_upload_and_photo_callouts(tmp_path):
+    config = Config(tmp_path)
+    store = images.ImageStore(config)
+    source = tmp_path / "panel.webp"
+    Image.new("RGB", (900, 700), "grey").save(source)
+    path = store.upload("dev:My Panel", source)
+    assert store.selected("dev:My Panel") == path and path.suffix == ".png"
+    (tmp_path / "fake.png").write_bytes(b"not an image")
+    with pytest.raises(ValueError):
+        store.upload("dev:My Panel", tmp_path / "fake.png")
+    with pytest.raises(ValueError):
+        store.upload("dev:My Panel", tmp_path / "config.json")
+
+    rows = [Row(f"JOY_BTN{n}", "", [f"Function {n}"]) for n in range(1, 61)]
+    spec = PageSet("Test", "Panel", "", rows, image=path,
+                   hotspots={"JOY_BTN1": [0.2, 0.2], "JOY_BTN2": [0.8, 0.8]})
+    assert len(render_pages(spec, "night")) >= 2
+
+
+def test_downloads_refuse_private_addresses():
+    for url in ("file:///c:/windows/win.ini", "http://127.0.0.1/x.png", "http://192.168.1.1/"):
+        with pytest.raises(ValueError):
+            images.assert_public_url(url)
+
+
+def test_key_labels():
+    assert key_label("JOY_BTN12") == "Btn 12"
+    assert key_label("JOY_BTN_POV1_UL") == "POV1 Up-Left"
+
+
+def test_custom_button_box(dcs, tmp_path):
+    config = Config(tmp_path / "home")
+    config["output_dir"] = str(tmp_path / "out")
+    service = KneeboardService(config)
+    service.run_scan(dcs, log=lambda m: None)
+    module = service.scan.modules[0]
+    device = service.scan.devices[STICK]
+
+    box = Item(service.hardware.new_custom_id(), "My Panel", controls={"JOY_BTN2": "Red guard"},
+               panel={"JOY_BTN2": [0.3, 0.3, "toggle"], "JOY_BTN5": [2, -1, "nonsense"]})
+    service.save_box(box, device, auto_match=True)
+
+    reloaded = KneeboardService(Config(tmp_path / "home"))
+    saved = reloaded.custom_boxes()[0]
+    assert saved.panel["JOY_BTN5"] == [1.0, 0.0, "button"]            # sanitised
+    assert reloaded.hardware.identify(device.name).id == box.id       # beats built-in rule
+    spec = service.page_set(module, device)
+    assert spec.hardware == "My Panel" and spec.panel and spec.names["JOY_BTN2"] == "Red guard"
+    assert service.generate([module], log=lambda m: None)[0].files
+
+    photo = tmp_path / "box.jpg"
+    Image.new("RGB", (800, 600), "black").save(photo)
+    service.save_box(box, device, True, photo, {"JOY_BTN2": [0.5, 0.5]})
+    assert service.page_set(module, device).hotspots == {"JOY_BTN2": [0.5, 0.5]}
+    service.save_box(box, device, True, service.images.selected(f"hw:{box.id}"), {})
+    assert service.page_set(module, device).hotspots == {}
+
+    with pytest.raises(ValueError):
+        service.save_box(Item(box.id, "  "), device, True)
+    with pytest.raises(ValueError):
+        service.delete_box("tm_cougar_mfd")                           # built-ins are safe
+    service.delete_box(box.id)
+    assert not service.custom_boxes()
+    assert service.component_for(device).id == "tm_warthog_stick"
+
+
+def test_guide_layout_groups_switches_and_keeps_every_binding(tmp_path):
+    rows = [Row("JOY_BTN7", "TMS Up", ["Sensor Fwd"]), Row("JOY_BTN9", "TMS Down", ["Sensor Aft"]),
+            Row("JOY_BTN2", "Release", ["Pickle", "[LShift] + Zoom"]), Row("JOY_BTN40", "", ["Spare"])]
+    points = {"JOY_BTN7": [0.4, 0.3], "JOY_BTN9": [0.4, 0.3], "JOY_BTN2": [0.6, 0.2]}
+    labels = {label.title: label for label in build_labels(rows, points)}
+    hat = labels["Target management switch (TMS)"]
+    assert [text for _, text in hat.lines] == ["Sensor Fwd", "Sensor Aft"]
+    assert labels["Release"].lines == [("", "Pickle")]          # combo goes to the red notes
+
+    drawing = tmp_path / "drawing.png"
+    Image.new("RGB", (600, 700), "white").save(drawing)
+    spec = PageSet("Jet", "Stick", "", rows, views=[(drawing, points), (drawing, {})])
+    assert len(render_pages(spec, "day", "guide")) == 1         # unmarked drawing adds no page
+    many = [Row(f"JOY_BTN{n}", f"Control {n}", ["A rather long function name " * 3])
+            for n in range(1, 61)]
+    crowded = PageSet("Jet", "Box", "", many, views=[(drawing, {r.key: [0.5, 0.5] for r in many})])
+    assert len(render_pages(crowded, "night", "guide")) > 1     # overflow continues
+    assert render_pages(PageSet("Jet", "Box", "", many), "day", "guide")   # no drawing: table
+
+
+def test_hotspots_per_drawing_and_old_format(tmp_path):
+    config = Config(tmp_path)
+    service = KneeboardService(config)
+    config["hotspots"]["x"] = {"image": "a.png", "points": {"JOY_BTN1": [0.1, 0.1]}}
+    assert list(service.hotspot_views("x")) == ["a.png"]
+    service.write_hotspots("x", "b.png", {"JOY_BTN2": [0.2, 0.2]})
+    assert sorted(service.hotspot_views("x")) == ["a.png", "b.png"]
+    service.write_hotspots("x", "a.png", {})
+    service.write_hotspots("x", "b.png", {})
+    assert "x" not in config["hotspots"]
+
+
+def test_grip_numbers_translate_names_and_callouts(dcs, tmp_path):
+    service = KneeboardService(Config(tmp_path / "home"))
+    service.run_scan(dcs, log=lambda m: None)
+    module, device = service.scan.modules[0], service.scan.devices[STICK]
+    service.set_override(STICK, "moza_ab9")
+    service.set_grip(module, device, "grip_tm_warthog")
+    controls = service.profile(module, device).controls          # built-in AB9 map
+    assert controls["JOY_BTN28"] == "Trim Hat Up" and "JOY_BTN_POV1_U" not in controls
+    assert controls["JOY_BTN2"] == "Weapon Release"
+
+    service.set_grip(module, device, "grip_virpil_alpha_prime")
+    assert service.profile(module, device).controls == {}        # unknown: no guessing
+    picture = tmp_path / "grip.png"
+    Image.new("RGB", (700, 700), "white").save(picture)
+    stored = service.images.upload("grip:grip_virpil_alpha_prime", picture)
+    on_ab9 = service.profile(module, device)
+    service.save_callouts(on_ab9, {"JOY_BTN2": "Pickle", "JOY_BTN3": "Pinky"}, stored,
+                          {"JOY_BTN2": [0.5, 0.5]})
+    service.set_override(STICK, "virpil_warbrd_base")            # grip moves to another base
+    moved = service.profile(module, device)
+    assert moved.controls == {} and service.views(moved) == []   # until numbers are confirmed
+    service.set_grip_numbers(moved, {"JOY_BTN2": "JOY_BTN7", "JOY_BTN3": ""})
+    moved = service.profile(module, device)
+    assert moved.controls == {"JOY_BTN7": "Pickle"}
+    assert service.views(moved) == [(stored, {"JOY_BTN7": [0.5, 0.5]})]
+
+
+def test_translate_and_suggest():
+    assert translate({"A": 1, "B": 2, "C": 3}, {"A": "B", "C": ""}) == {"B": 1}
+
+    def bound(**actions):
+        return [Binding(key, action) for action, key in actions.items()]
+
+    modules = [Module(f"m{i}", "m", "m", {"ref": bound(Fire="JOY_BTN1", Hat="JOY_BTN_POV1_U"),
+                                          "dev": bound(Fire="JOY_BTN1", Hat=key)})
+               for i, key in enumerate(("JOY_BTN28", "JOY_BTN28", "JOY_BTN28", "JOY_BTN5"))]
+    found = suggest(modules, ["ref"], "dev")
+    assert found["JOY_BTN_POV1_U"] == ("JOY_BTN28", 3, 4)
+    assert "JOY_BTN_POV1_U" not in suggest(modules[1:], ["ref"], "dev")       # only 2 of 3
+    assert found["JOY_BTN1"] == ("JOY_BTN1", 4, 4)
+
+
+def test_export_and_import_button_box(tmp_path):
+    maker = KneeboardService(Config(tmp_path / "a"))
+    box = Item(maker.hardware.new_custom_id(), "Radio Panel", match=[r"^My\ Box\ \(v2\)$"],
+               controls={"JOY_BTN1": "COMM 1"}, panel={"JOY_BTN1": [0.2, 0.2, "rotary"]})
+    maker.hardware.save_custom(box)
+    photo = tmp_path / "p.jpg"
+    Image.new("RGB", (800, 600), "navy").save(photo)
+    stored = maker.images.upload(f"hw:{box.id}", photo)
+    maker.write_hotspots(f"hw:{box.id}", stored, {"JOY_BTN1": [0.4, 0.4]})
+    shared = tmp_path / "radio.dcsbox"
+    maker.export_box(box.id, shared)
+
+    other = KneeboardService(Config(tmp_path / "b"))
+    item, note = other.import_box(shared)
+    assert not note and item.id != box.id and item.controls == {"JOY_BTN1": "COMM 1"}
+    assert other.hardware.identify("My Box (v2)").id == item.id
+    copied = other.images.selected(f"hw:{item.id}")
+    assert other.hotspot_views(f"hw:{item.id}")[str(copied)] == {"JOY_BTN1": [0.4, 0.4]}
+    again, note = other.import_box(shared)                 # same name twice
+    assert again.name == "Radio Panel (2)" and note
+    with pytest.raises(ValueError):
+        maker.export_box("tm_cougar_mfd", tmp_path / "no.dcsbox")
+
+
+def test_import_rejects_bad_files(tmp_path):
+    service = KneeboardService(Config(tmp_path / "home"))
+    bad = tmp_path / "x.dcsbox"
+    bad.write_bytes(b"not a zip")
+    with pytest.raises(ValueError):
+        service.import_box(bad)
+    for body in ("[]", '{"type": "other"}', "{broken",
+                 '{"type": "dcs-button-box", "schema": 1, "name": ""}'):
+        with zipfile.ZipFile(bad, "w") as archive:
+            archive.writestr("box.json", body)
+        with pytest.raises(ValueError):
+            service.import_box(bad)
+    with zipfile.ZipFile(bad, "w") as archive:
+        archive.writestr("box.json", '{"type":"dcs-button-box","schema":1,"name":"n",'
+                                     '"device_name":"Joystick - HOTAS Warthog"}')
+        archive.writestr("../evil.txt", "x")
+    item, note = service.import_box(bad)
+    assert item.match == [] and "already recognised" in note      # cannot hijack hardware
+    assert not list(tmp_path.rglob("evil.txt"))
+    with zipfile.ZipFile(bad, "w") as archive:
+        archive.writestr("box.json", '{"type":"dcs-button-box","schema":1,"name":"p"}')
+        archive.writestr("photo.png", b"junk")
+    before = len(service.custom_boxes())
+    with pytest.raises(ValueError):
+        service.import_box(bad)
+    assert len(service.custom_boxes()) == before                  # nothing half-imported
+
+
+def test_owned_grips_limit_choices(dcs, tmp_path):
+    service = KneeboardService(Config(tmp_path / "home"))
+    service.run_scan(dcs, log=lambda m: None)
+    module, device = service.scan.modules[0], service.scan.devices[STICK]
+    everything = len(service.hardware.grips_for("stick"))
+    assert len(service.grip_choices("stick")) == everything
+
+    service.set_grip_owned("grip_virpil_alpha", True)
+    assert [g.id for g, _ in service.grip_choices("stick")] == ["grip_virpil_alpha"]
+    assert len(service.grip_choices("collective")) > 1          # none ticked: show all
+    assert service.grip_id(module, device) == "grip_virpil_alpha"   # only one it can be
+
+    service.set_grip(module, device, "grip_tm_f18")             # an earlier choice is kept
+    offered = {g.id: owned for g, owned in service.grip_choices("stick", "grip_tm_f18")}
+    assert offered == {"grip_virpil_alpha": True, "grip_tm_f18": False}
+    service.set_grip_owned("grip_virpil_alpha", False)
+    assert Config(tmp_path / "home")["owned_grips"] == []

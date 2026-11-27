@@ -1,0 +1,392 @@
+"""Welcome, DCS detection, hardware detection and module review."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import QTimer, Qt
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel, QInputDialog,
+                               QLineEdit, QMessageBox, QTreeWidgetItem)
+
+from ..core import detect
+from ..core.boxshare import EXTENSION
+from ..core.naming import key_label, key_sort
+from .box_editor import ButtonBoxEditor
+from .common import Page, button, fix_column, hint, tree
+
+
+class WelcomePage(Page):
+    title = "Welcome"
+    explanation = ("This wizard turns your DCS controller bindings into kneeboard pages for every "
+                   "aircraft. Nothing is written into your DCS folders until you confirm it on the "
+                   "last step.")
+
+    def __init__(self, window):
+        super().__init__(window)
+        for number, text in enumerate((
+                "Find DCS and read the bindings of every module",
+                "Recognise your controllers and let you correct them",
+                "Choose which grip is on each base, per aircraft",
+                "Collect pictures of your hardware and place callouts",
+                "Generate pages, preview them and optionally install them"), 1):
+            self.body.addWidget(QLabel(f"  {number}.   {text}"))
+        self.body.addSpacing(12)
+        row = QHBoxLayout()
+        row.addWidget(button("Choose header logo…", window.choose_logo))
+        row.addWidget(button("Use default logo", lambda: window.set_logo("")))
+        row.addStretch()
+        self.body.addLayout(row)
+        self.body.addWidget(hint(f"Your choices are saved in {window.service.config.path}"))
+        if window.service.config.warning:
+            self.body.addWidget(hint(window.service.config.warning, "warning"))
+        for warning in window.service.hardware.warnings:
+            self.body.addWidget(hint(warning, "warning"))
+        self.body.addStretch()
+
+
+class DetectionPage(Page):
+    title = "DCS Detection"
+    explanation = ("Pick the DCS installation to read. The Saved Games folder holds your bindings; "
+                   "the program folder supplies the default bindings you never had to change.")
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.choice = QComboBox()
+        self.choice.currentIndexChanged.connect(self._chosen)
+        row = QHBoxLayout()
+        row.addWidget(self.choice, 1)
+        row.addWidget(button("Detect again", self.refresh))
+        row.addWidget(button("Browse Saved Games…", self._browse_saved))
+        row.addWidget(button("Browse DCS program…", self._browse_install))
+        self.body.addLayout(row)
+        self.details = hint("")
+        self.body.addWidget(self.details)
+        self.defaults = QCheckBox("Include DCS default bindings (recommended)")
+        self.defaults.setChecked(self.service.config["include_defaults"])
+        self.body.addWidget(self.defaults)
+        self.scan_button = button("Read bindings", self.scan, primary=True)
+        row = QHBoxLayout()
+        row.addWidget(self.scan_button)
+        row.addStretch()
+        self.body.addLayout(row)
+        self.result = tree(["Module", "Devices", "Bindings"])
+        self.body.addWidget(self.result, 1)
+
+    def enter(self):
+        if not self.service.installations:
+            self.refresh()
+
+    def refresh(self):
+        self.service.detect()
+        current = self.service.current_installation()
+        self.choice.blockSignals(True)
+        self.choice.clear()
+        for inst in self.service.installations:
+            self.choice.addItem(f"{inst.label}  -  {inst.saved_games}", inst)
+        if current:
+            self.choice.setCurrentIndex(self.service.installations.index(current))
+        self.choice.blockSignals(False)
+        self._describe()
+
+    def _chosen(self, index):
+        inst = self.choice.itemData(index)
+        if inst:
+            self.service.config["saved_games"] = str(inst.saved_games)
+            self.service.scan = None
+            self.result.clear()
+        self._describe()
+
+    def _describe(self):
+        inst = self.choice.currentData()
+        self.scan_button.setEnabled(inst is not None)
+        if not inst:
+            self.details.setText("No DCS installation was found. Start DCS once so it creates its "
+                                 "Saved Games folder, or browse to that folder yourself.")
+            return
+        program = inst.install_dir or ("not found - only your custom bindings will be listed. "
+                                       "Use 'Browse DCS program'.")
+        found = len(self.service.installations)
+        self.details.setText(f"{found} installation(s) found.\nSaved Games: {inst.saved_games}\n"
+                             f"Program folder: {program}")
+
+    def _browse_saved(self):
+        folder = QFileDialog.getExistingDirectory(self, "Choose your Saved Games\\DCS folder")
+        if not folder:
+            return
+        if not detect.installation_from_folder(Path(folder)):
+            self.window.warn("That folder has no Config\\Input subfolder, so it is not a DCS "
+                             "Saved Games folder.")
+            return
+        self.service.config["saved_games"] = str(Path(folder))
+        self.refresh()
+
+    def _browse_install(self):
+        folder = QFileDialog.getExistingDirectory(self, "Choose the DCS World program folder")
+        if not folder:
+            return
+        if not detect.is_install_dir(Path(folder)):
+            self.window.warn("That folder has no Mods\\aircraft subfolder.")
+            return
+        self.service.config["install_dir"] = str(Path(folder))
+        self.service.config.save()
+        self.refresh()
+
+    def scan(self):
+        inst = self.choice.currentData()
+        if not inst:
+            return
+        self.service.config["include_defaults"] = self.defaults.isChecked()
+        self.result.clear()
+        self.window.invalidate()
+        self.window.run_task(
+            "Reading DCS bindings",
+            lambda log, progress: self.service.run_scan(inst, log, progress),
+            lambda _: self._show())
+
+    def _show(self):
+        self.result.clear()
+        scan = self.service.scan
+        for module in scan.modules:
+            QTreeWidgetItem(self.result, [module.name, str(len(module.bindings)), str(module.count())])
+        for warning in scan.warnings:
+            self.window.log(f"Warning: {warning}")
+        extra = f"  {len(scan.warnings)} warning(s) - see the log." if scan.warnings else ""
+        self.window.status(f"Found {len(scan.modules)} modules and {len(scan.devices)} devices.{extra}")
+
+    def ready(self):
+        if not self.service.scan or not self.service.scan.modules:
+            return "Press 'Read bindings' first. At least one module with bindings is needed."
+        return ""
+
+
+class HardwarePage(Page):
+    title = "Hardware Detection"
+    explanation = ("Controllers found in your bindings (keyboard and mouse are ignored). Untick "
+                   "devices you do not want pages for. Where recognition failed, choose the matching "
+                   "hardware - or leave it and add your own pictures on the Image Review step.")
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.notice = hint("", "warning")
+        self.body.addWidget(self.notice)
+        row = QHBoxLayout()
+        row.addWidget(button("New button box…", self._new_box, primary=True))
+        row.addWidget(button("Edit button box…", self._edit_box))
+        row.addWidget(button("Delete button box", self._delete_box))
+        row.addWidget(button("Export…", self._export_box))
+        row.addWidget(button("Import…", self._import_box))
+        row.addStretch()
+        self.body.addLayout(row)
+        self.table = tree(["Use", "Device name in DCS", "Connected", "Recognised as", "Label"], 1)
+        fix_column(self.table, 3, 290)
+        fix_column(self.table, 4, 130)
+        self.table.itemChanged.connect(self._toggled)
+        self.body.addWidget(self.table, 1)
+
+    def enter(self):
+        scan = self.service.scan
+        self.table.blockSignals(True)
+        self.table.clear()
+        unknown = 0
+        for device in sorted(scan.devices.values(), key=lambda d: (d.connected is False, d.name)):
+            connected = {True: "yes", False: "no", None: "unknown"}[device.connected]
+            item = QTreeWidgetItem(self.table, ["", f"{' '.join(device.name.split())}  [{device.short_guid}]",
+                                                connected])
+            item.setData(0, Qt.UserRole, device)
+            item.setCheckState(0, Qt.Checked if self.service.is_included(device) else Qt.Unchecked)
+            component = self.service.component_for(device)
+            combo = QComboBox()
+            combo.addItem("Not identified - please select…" if not component else "Automatic", "")
+            for option in sorted(self.service.hardware.components.values(), key=lambda c: c.full_name):
+                combo.addItem(option.full_name, option.id)
+            if component:
+                combo.setCurrentIndex(combo.findData(component.id))
+            else:
+                unknown += 1
+            combo.currentIndexChanged.connect(
+                lambda _, c=combo, d=device: self._override(d, c.currentData()))
+            self.table.setItemWidget(item, 3, combo)
+            label = QLineEdit(self.service.config["custom_names"].get(device.key, ""))
+            label.setPlaceholderText("optional name")
+            label.editingFinished.connect(lambda w=label, d=device: self._rename(d, w.text()))
+            self.table.setItemWidget(item, 4, label)
+        self.table.blockSignals(False)
+        self.notice.setText(
+            f"{unknown} controller(s) could not be identified automatically. Please select the "
+            f"matching hardware or provide images later." if unknown else "")
+
+    # -- custom button boxes -----------------------------------------------------
+    def _device(self):
+        item = self.table.currentItem()
+        return item.data(0, Qt.UserRole) if item else None
+
+    def _selected_box(self):
+        """The custom box of the selected row, else the only one there is."""
+        device = self._device()
+        component = self.service.component_for(device) if device else None
+        if component and component.custom:
+            return component, device
+        boxes = self.service.custom_boxes()
+        if len(boxes) == 1 and not device:
+            return boxes[0], None
+        if len(boxes) > 0:
+            names = [b.name for b in boxes]
+            name, chosen = QInputDialog.getItem(self, "Button box", "Which button box?",
+                                                names, 0, False)
+            if chosen:
+                return boxes[names.index(name)], None
+        else:
+            self.window.status("You have not made a button box yet.")
+        return None, None
+
+    def _open_editor(self, item, device):
+        if ButtonBoxEditor(self, self.service, item, device).exec():
+            self.window.invalidate()
+            self.window.status("Button box saved.")
+            self.enter()
+
+    def _new_box(self):
+        self._open_editor(None, self._device())
+
+    def _edit_box(self):
+        item, device = self._selected_box()
+        if item:
+            self._open_editor(item, device)
+
+    def _delete_box(self):
+        item, _ = self._selected_box()
+        if not item:
+            return
+        question = (f"Delete the button box '{item.name}', its control names and layout? "
+                    f"This cannot be undone.")
+        if QMessageBox.question(self, "Delete button box", question) != QMessageBox.Yes:
+            return
+        try:
+            self.service.delete_box(item.id)
+        except (OSError, ValueError) as exc:
+            self.window.warn(f"Could not delete it: {exc}")
+            return
+        self.window.invalidate()
+        self.enter()
+
+    def _export_box(self):
+        item, _ = self._selected_box()
+        if not item:
+            return
+        safe = "".join(c if c.isalnum() or c in " -_" else "_" for c in item.name).strip() or "box"
+        name, _ = QFileDialog.getSaveFileName(
+            self, "Export button box", str(Path.home() / "Documents" / (safe + EXTENSION)),
+            f"DCS button box (*{EXTENSION})")
+        if not name:
+            return
+        if not name.lower().endswith(EXTENSION):
+            name += EXTENSION
+        try:
+            self.service.export_box(item.id, Path(name))
+        except (OSError, ValueError) as exc:
+            self.window.warn(f"Export failed: {exc}")
+            return
+        self.window.status(f"Exported to {name}. It includes the photo if the box has one.")
+
+    def _import_box(self):
+        names, _ = QFileDialog.getOpenFileNames(self, "Import button box", "",
+                                                f"DCS button box (*{EXTENSION})")
+        notes = []
+        for name in names:
+            try:
+                item, note = self.service.import_box(Path(name))
+            except (OSError, ValueError) as exc:
+                notes.append(f"{Path(name).name}: {exc}")
+                continue
+            self.window.status(f"Imported button box '{item.name}'.")
+            if note:
+                notes.append(note)
+        if names:
+            self.window.invalidate()
+            self.enter()
+        if notes:
+            self.window.warn("\n\n".join(notes))
+
+    def _toggled(self, item, column):
+        if column == 0:
+            self.service.set_included(item.data(0, Qt.UserRole), item.checkState(0) == Qt.Checked)
+            self.window.invalidate()
+
+    def _override(self, device, component_id):
+        self.service.set_override(device.key, component_id)
+        self.window.invalidate()
+        # Refresh after the dropdown has finished emitting.
+        QTimer.singleShot(0, self.enter)
+
+    def _rename(self, device, text):
+        names = self.service.config["custom_names"]
+        if text.strip():
+            names[device.key] = text.strip()
+        else:
+            names.pop(device.key, None)
+        self.service.config.save()
+        self.window.invalidate()
+
+
+class ModulePage(Page):
+    title = "Module Review"
+    explanation = ("Tick the aircraft to generate. Choose 'Generate and install' to copy their pages "
+                   "into DCS later. Select a module to inspect the bindings that were read.")
+
+    def __init__(self, window):
+        super().__init__(window)
+        row = QHBoxLayout()
+        row.addWidget(button("Select all", lambda: self._all(True)))
+        row.addWidget(button("Select none", lambda: self._all(False)))
+        row.addStretch()
+        self.body.addLayout(row)
+        self.modules = tree(["Module", "Bindings", "After generating"])
+        fix_column(self.modules, 2, 200)
+        self.modules.itemChanged.connect(self._toggled)
+        self.modules.currentItemChanged.connect(lambda item, _: self._details(item))
+        self.body.addWidget(self.modules, 3)
+        self.bindings = tree(["Device", "Input", "Function", "Source"], 2)
+        self.body.addWidget(self.bindings, 2)
+
+    def enter(self):
+        self.modules.blockSignals(True)
+        self.modules.clear()
+        for module in self.service.scan.modules:
+            state = self.window.module_state(module)
+            item = QTreeWidgetItem(self.modules, [module.name, str(module.count())])
+            item.setData(0, Qt.UserRole, module)
+            item.setCheckState(0, Qt.Checked if state["selected"] else Qt.Unchecked)
+            combo = QComboBox()
+            combo.addItem("Generate only", False)
+            combo.addItem("Generate and install", True)
+            combo.setCurrentIndex(1 if state["install"] else 0)
+            combo.currentIndexChanged.connect(
+                lambda _, c=combo, m=module: self.window.set_module_state(m, install=c.currentData()))
+            self.modules.setItemWidget(item, 2, combo)
+        self.modules.blockSignals(False)
+        self.bindings.clear()
+
+    def _toggled(self, item, column):
+        if column == 0:
+            self.window.set_module_state(item.data(0, Qt.UserRole),
+                                         selected=item.checkState(0) == Qt.Checked)
+
+    def _all(self, selected):
+        for index in range(self.modules.topLevelItemCount()):
+            self.modules.topLevelItem(index).setCheckState(0, Qt.Checked if selected else Qt.Unchecked)
+
+    def _details(self, item):
+        self.bindings.clear()
+        if not item:
+            return
+        module = item.data(0, Qt.UserRole)
+        for device in self.service.included_devices(module):
+            label = self.service.device_label(device)
+            for binding in sorted(module.bindings[device.key], key=lambda b: key_sort(b.key)):
+                modifiers = "".join(f"{key_label(m) if m.startswith('JOY_') else m} + "
+                                    for m in binding.modifiers)
+                QTreeWidgetItem(self.bindings, [label, modifiers + key_label(binding.key),
+                                                binding.action,
+                                                "yours" if binding.source == "user" else "DCS default"])
+
+    def ready(self):
+        return "" if self.window.selected_modules() else "Tick at least one module."

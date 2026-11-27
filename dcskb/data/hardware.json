@@ -1,0 +1,622 @@
+{
+ "schema": 1,
+ "components": [
+  {
+   "id": "tm_warthog_stick",
+   "name": "HOTAS Warthog Joystick",
+   "manufacturer": "Thrustmaster",
+   "kind": "stick",
+   "match": [
+    "^Joystick - HOTAS Warthog$"
+   ],
+   "slot": "stick",
+   "native_grip": "grip_tm_warthog",
+   "search": "Thrustmaster HOTAS Warthog joystick"
+  },
+  {
+   "id": "tm_warthog_throttle",
+   "name": "HOTAS Warthog Throttle",
+   "manufacturer": "Thrustmaster",
+   "kind": "throttle",
+   "match": [
+    "^Throttle - HOTAS Warthog$"
+   ],
+   "layout": "warthog_throttle",
+   "controls": {
+    "JOY_BTN1": "Slew Press",
+    "JOY_BTN2": "MIC Press",
+    "JOY_BTN3": "MIC Up",
+    "JOY_BTN4": "MIC Fwd",
+    "JOY_BTN5": "MIC Down",
+    "JOY_BTN6": "MIC Aft",
+    "JOY_BTN7": "Speed Brake Fwd",
+    "JOY_BTN8": "Speed Brake Aft",
+    "JOY_BTN9": "Boat Switch Fwd",
+    "JOY_BTN10": "Boat Switch Aft",
+    "JOY_BTN11": "China Hat Fwd",
+    "JOY_BTN12": "China Hat Aft",
+    "JOY_BTN13": "Pinky Switch Fwd",
+    "JOY_BTN14": "Pinky Switch Aft",
+    "JOY_BTN15": "Left Throttle Button",
+    "JOY_BTN16": "L Fuel Flow",
+    "JOY_BTN17": "R Fuel Flow",
+    "JOY_BTN18": "L Engine Motor",
+    "JOY_BTN19": "R Engine Motor",
+    "JOY_BTN20": "APU Start",
+    "JOY_BTN21": "Gear Warn Silence",
+    "JOY_BTN22": "Flaps Up",
+    "JOY_BTN23": "Flaps Down",
+    "JOY_BTN24": "EAC Switch",
+    "JOY_BTN25": "Radar Altimeter",
+    "JOY_BTN26": "Autopilot Engage",
+    "JOY_BTN27": "AP Mode Path",
+    "JOY_BTN28": "AP Mode Alt",
+    "JOY_BTN29": "R Idle Stop",
+    "JOY_BTN30": "L Idle Stop",
+    "JOY_BTN31": "L Engine Ign",
+    "JOY_BTN32": "R Engine Ign",
+    "JOY_BTN_POV1_U": "Coolie Hat Up",
+    "JOY_BTN_POV1_R": "Coolie Hat Right",
+    "JOY_BTN_POV1_D": "Coolie Hat Down",
+    "JOY_BTN_POV1_L": "Coolie Hat Left",
+    "JOY_X": "Slew Horizontal",
+    "JOY_Y": "Slew Vertical",
+    "JOY_Z": "Right Throttle",
+    "JOY_RZ": "Left Throttle",
+    "JOY_SLIDER1": "Friction Slider"
+   },
+   "search": "Thrustmaster HOTAS Warthog dual throttle top view"
+  },
+  {
+   "id": "tm_cougar_mfd",
+   "name": "Cougar MFD Frame",
+   "manufacturer": "Thrustmaster",
+   "kind": "mfd",
+   "match": [
+    "^F16 MFD \\d$"
+   ],
+   "layout": "mfd",
+   "controls": {
+    "JOY_BTN1": "OSB 1",
+    "JOY_BTN2": "OSB 2",
+    "JOY_BTN3": "OSB 3",
+    "JOY_BTN4": "OSB 4",
+    "JOY_BTN5": "OSB 5",
+    "JOY_BTN6": "OSB 6",
+    "JOY_BTN7": "OSB 7",
+    "JOY_BTN8": "OSB 8",
+    "JOY_BTN9": "OSB 9",
+    "JOY_BTN10": "OSB 10",
+    "JOY_BTN11": "OSB 11",
+    "JOY_BTN12": "OSB 12",
+    "JOY_BTN13": "OSB 13",
+    "JOY_BTN14": "OSB 14",
+    "JOY_BTN15": "OSB 15",
+    "JOY_BTN16": "OSB 16",
+    "JOY_BTN17": "OSB 17",
+    "JOY_BTN18": "OSB 18",
+    "JOY_BTN19": "OSB 19",
+    "JOY_BTN20": "OSB 20",
+    "JOY_BTN21": "Rocker 21",
+    "JOY_BTN22": "Rocker 22",
+    "JOY_BTN23": "Rocker 23",
+    "JOY_BTN24": "Rocker 24",
+    "JOY_BTN25": "Rocker 25",
+    "JOY_BTN26": "Rocker 26",
+    "JOY_BTN27": "Rocker 27",
+    "JOY_BTN28": "Rocker 28"
+   },
+   "search": "Thrustmaster MFD Cougar pack"
+  },
+  {
+   "id": "tm_t16000",
+   "name": "T.16000M",
+   "manufacturer": "Thrustmaster",
+   "kind": "stick",
+   "match": [
+    "T\\.16000M"
+   ],
+   "search": "Thrustmaster T.16000M"
+  },
+  {
+   "id": "tm_twcs",
+   "name": "TWCS Throttle",
+   "manufacturer": "Thrustmaster",
+   "kind": "throttle",
+   "match": [
+    "TWCS"
+   ],
+   "search": "Thrustmaster TWCS Throttle"
+  },
+  {
+   "id": "tm_tpr",
+   "name": "TPR Pendular Rudder",
+   "manufacturer": "Thrustmaster",
+   "kind": "pedals",
+   "match": [
+    "TPR T\\.Pendular",
+    "T-Pendular"
+   ],
+   "search": "Thrustmaster TPR pendular rudder pedals"
+  },
+  {
+   "id": "tm_tfrp",
+   "name": "TFRP Rudder Pedals",
+   "manufacturer": "Thrustmaster",
+   "kind": "pedals",
+   "match": [
+    "T-Rudder",
+    "TFRP"
+   ],
+   "search": "Thrustmaster TFRP Rudder Pedals"
+  },
+  {
+   "id": "tm_cougar_stick",
+   "name": "HOTAS Cougar",
+   "manufacturer": "Thrustmaster",
+   "kind": "stick",
+   "match": [
+    "Cougar(?!.*MFD)"
+   ],
+   "slot": "stick",
+   "search": "Thrustmaster HOTAS Cougar"
+  },
+  {
+   "id": "virpil_collective",
+   "name": "Rotor TCS Collective",
+   "manufacturer": "Virpil",
+   "kind": "collective",
+   "match": [
+    "Rotor TCS"
+   ],
+   "slot": "collective",
+   "search": "VIRPIL VPC Rotor TCS Plus collective base",
+   "urls": [
+    "https://virpil-controls.eu/vpc-rotor-tcs-plus-base-upgraded.html"
+   ]
+  },
+  {
+   "id": "virpil_mt50cm3_throttle",
+   "name": "MongoosT-50CM3 Throttle",
+   "manufacturer": "Virpil",
+   "kind": "throttle",
+   "match": [
+    "MongoosT-50CM3 Throttle",
+    "VPC Throttle MT-50CM3",
+    "VPC-Throttle",
+    "L-VPC Throttle"
+   ],
+   "search": "VIRPIL VPC MongoosT-50CM3 throttle"
+  },
+  {
+   "id": "virpil_cm3_base",
+   "name": "MongoosT-50CM3 Base",
+   "manufacturer": "Virpil",
+   "kind": "stick",
+   "match": [
+    "VPC.*Stick.*MT-50",
+    "VPC MongoosT-50CM(?!.*Throttle)",
+    "R-VPC Stick MT-50"
+   ],
+   "slot": "stick",
+   "search": "VIRPIL VPC MongoosT-50CM3 base"
+  },
+  {
+   "id": "virpil_warbrd_base",
+   "name": "WarBRD Base",
+   "manufacturer": "Virpil",
+   "kind": "stick",
+   "match": [
+    "VPC.*WarBRD"
+   ],
+   "slot": "stick",
+   "search": "Virpil WarBRD Base"
+  },
+  {
+   "id": "virpil_panel",
+   "name": "VPC Control Panel",
+   "manufacturer": "Virpil",
+   "kind": "button_box",
+   "match": [
+    "VPC.*(Control Panel|SharKa|Panel #)"
+   ],
+   "search": "Virpil VPC Control Panel"
+  },
+  {
+   "id": "virpil_pedals",
+   "name": "VPC Rudder Pedals",
+   "manufacturer": "Virpil",
+   "kind": "pedals",
+   "match": [
+    "VPC.*(Rudder|Pedals|ACE)"
+   ],
+   "search": "Virpil VPC Rudder Pedals"
+  },
+  {
+   "id": "vkb_gunfighter",
+   "name": "Gunfighter Base",
+   "manufacturer": "VKB",
+   "kind": "stick",
+   "match": [
+    "Gunfighter"
+   ],
+   "slot": "stick",
+   "search": "VKB Gunfighter joystick base"
+  },
+  {
+   "id": "vkb_gladiator",
+   "name": "Gladiator NXT",
+   "manufacturer": "VKB",
+   "kind": "stick",
+   "match": [
+    "Gladiator"
+   ],
+   "slot": "stick",
+   "native_grip": "grip_vkb_scg",
+   "search": "VKB Gladiator NXT"
+  },
+  {
+   "id": "vkb_pedals",
+   "name": "T-Rudder Pedals",
+   "manufacturer": "VKB",
+   "kind": "pedals",
+   "match": [
+    "VKB.*T-Rudder",
+    "T-Rudders"
+   ],
+   "search": "VKB T-Rudder Pedals"
+  },
+  {
+   "id": "vkb_stecs",
+   "name": "STECS Throttle",
+   "manufacturer": "VKB",
+   "kind": "throttle",
+   "match": [
+    "STECS"
+   ],
+   "search": "VKB STECS Throttle"
+  },
+  {
+   "id": "ww_orion_stick",
+   "name": "Orion 2 Joystick Base",
+   "manufacturer": "WinWing",
+   "kind": "stick",
+   "match": [
+    "WINWING.*JOYSTICK BASE",
+    "WINWING Orion Joystick",
+    "Orion.*Joystick Base"
+   ],
+   "slot": "stick",
+   "search": "WinWing Orion 2 joystick base"
+  },
+  {
+   "id": "ww_orion_throttle",
+   "name": "Orion 2 Throttle",
+   "manufacturer": "WinWing",
+   "kind": "throttle",
+   "match": [
+    "WINWING.*THROTTLE",
+    "Orion Throttle"
+   ],
+   "search": "WinWing Orion 2 Throttle"
+  },
+  {
+   "id": "ww_mfd",
+   "name": "WinWing MFD",
+   "manufacturer": "WinWing",
+   "kind": "mfd",
+   "match": [
+    "WINWING MFD"
+   ],
+   "search": "WinWing WinWing MFD"
+  },
+  {
+   "id": "ww_ufc",
+   "name": "WinWing UFC",
+   "manufacturer": "WinWing",
+   "kind": "ufc",
+   "match": [
+    "WINWING UFC"
+   ],
+   "search": "WinWing WinWing UFC"
+  },
+  {
+   "id": "ww_panel",
+   "name": "WinWing Panel",
+   "manufacturer": "WinWing",
+   "kind": "button_box",
+   "match": [
+    "WINWING.*PANEL",
+    "WINWING PTO",
+    "WINWING ICP"
+   ],
+   "search": "WinWing WinWing Panel"
+  },
+  {
+   "id": "ww_pedals",
+   "name": "Skywalker Pedals",
+   "manufacturer": "WinWing",
+   "kind": "pedals",
+   "match": [
+    "SKYWALKER",
+    "WINWING.*Rudder"
+   ],
+   "search": "WinWing Skywalker Pedals"
+  },
+  {
+   "id": "logi_x56_stick",
+   "name": "X56 Stick",
+   "manufacturer": "Logitech",
+   "kind": "stick",
+   "match": [
+    "X-?56.*Stick"
+   ],
+   "search": "Logitech G X56 HOTAS stick"
+  },
+  {
+   "id": "logi_x56_throttle",
+   "name": "X56 Throttle",
+   "manufacturer": "Logitech",
+   "kind": "throttle",
+   "match": [
+    "X-?56.*Throttle"
+   ],
+   "search": "Logitech G X56 HOTAS throttle"
+  },
+  {
+   "id": "logi_x52",
+   "name": "X52 HOTAS",
+   "manufacturer": "Logitech",
+   "kind": "stick",
+   "match": [
+    "X52"
+   ],
+   "search": "Logitech X52 HOTAS"
+  },
+  {
+   "id": "saitek_pedals",
+   "name": "Pro Flight Rudder Pedals",
+   "manufacturer": "Saitek",
+   "kind": "pedals",
+   "match": [
+    "Saitek.*Rudder Pedals"
+   ],
+   "search": "Saitek Pro Flight Rudder Pedals"
+  },
+  {
+   "id": "saitek_panel",
+   "name": "Pro Flight Panel",
+   "manufacturer": "Saitek",
+   "kind": "button_box",
+   "match": [
+    "Saitek.*(Switch|Multi|Radio) Panel"
+   ],
+   "search": "Saitek Pro Flight Panel"
+  },
+  {
+   "id": "moza_ab9",
+   "name": "AB9 FFB Base",
+   "manufacturer": "MOZA",
+   "kind": "stick",
+   "match": [
+    "MOZA AB9"
+   ],
+   "slot": "stick",
+   "search": "MOZA AB9 force feedback flight base"
+  },
+  {
+   "id": "moza_mtp",
+   "name": "MTP Throttle Panel",
+   "manufacturer": "MOZA",
+   "kind": "button_box",
+   "match": [
+    "MOZA MTP",
+    "MOZA MTLP"
+   ],
+   "search": "MOZA MTP Throttle Panel"
+  },
+  {
+   "id": "vpforce_rhino_base",
+   "name": "Rhino FFB Base",
+   "manufacturer": "VPforce",
+   "kind": "stick",
+   "match": [
+    "VPforce Rhino(?!.*Rudder)"
+   ],
+   "slot": "stick",
+   "search": "VPforce Rhino FFB Base"
+  },
+  {
+   "id": "vpforce_rudder",
+   "name": "Rhino FFB Rudder",
+   "manufacturer": "VPforce",
+   "kind": "pedals",
+   "match": [
+    "VPforce.*Rudder"
+   ],
+   "search": "VPforce Rhino FFB rudder pedals"
+  },
+  {
+   "id": "rs_stick_base",
+   "name": "FSSB Base",
+   "manufacturer": "RealSimulator",
+   "kind": "stick",
+   "match": [
+    "FSSB",
+    "RealSimulator",
+    "R3L",
+    "F16SGRH"
+   ],
+   "slot": "stick",
+   "search": "RealSimulator FSSB Base"
+  },
+  {
+   "id": "ch_pedals",
+   "name": "Pro Pedals",
+   "manufacturer": "CH Products",
+   "kind": "pedals",
+   "match": [
+    "CH PRO PEDALS|CH Pro Pedals"
+   ],
+   "search": "CH Products Pro Pedals"
+  },
+  {
+   "id": "mfg_pedals",
+   "name": "Crosswind Pedals",
+   "manufacturer": "MFG",
+   "kind": "pedals",
+   "match": [
+    "MFG Crosswind"
+   ],
+   "search": "MFG Crosswind Pedals"
+  },
+  {
+   "id": "a10c_ufc",
+   "name": "A-10C UFC Panel",
+   "manufacturer": "Generic",
+   "kind": "ufc",
+   "match": [
+    "^A10C UFC"
+   ],
+   "search": "A-10C UFC USB panel home cockpit"
+  }
+ ],
+ "grips": [
+  {
+   "id": "grip_tm_warthog",
+   "name": "TM Warthog Grip",
+   "manufacturer": "Thrustmaster",
+   "slot": "stick",
+   "search": "Thrustmaster HOTAS Warthog flight stick grip",
+   "controls": {
+    "JOY_BTN1": "Trigger 1st Stage",
+    "JOY_BTN2": "Weapon Release",
+    "JOY_BTN3": "NWS Button",
+    "JOY_BTN4": "Pinky Lever",
+    "JOY_BTN5": "Master Mode Button",
+    "JOY_BTN6": "Trigger 2nd Stage",
+    "JOY_BTN7": "TMS Up",
+    "JOY_BTN8": "TMS Right",
+    "JOY_BTN9": "TMS Down",
+    "JOY_BTN10": "TMS Left",
+    "JOY_BTN11": "DMS Up",
+    "JOY_BTN12": "DMS Right",
+    "JOY_BTN13": "DMS Down",
+    "JOY_BTN14": "DMS Left",
+    "JOY_BTN15": "CMS Up",
+    "JOY_BTN16": "CMS Right",
+    "JOY_BTN17": "CMS Down",
+    "JOY_BTN18": "CMS Left",
+    "JOY_BTN19": "CMS Press",
+    "JOY_BTN_POV1_U": "Trim Hat Up",
+    "JOY_BTN_POV1_R": "Trim Hat Right",
+    "JOY_BTN_POV1_D": "Trim Hat Down",
+    "JOY_BTN_POV1_L": "Trim Hat Left",
+    "JOY_X": "Stick Roll",
+    "JOY_Y": "Stick Pitch"
+   },
+   "layout": "warthog_stick"
+  },
+  {
+   "id": "grip_tm_f18",
+   "name": "TM F/A-18C Grip",
+   "manufacturer": "Thrustmaster",
+   "slot": "stick",
+   "search": "Thrustmaster TM F/A-18C Grip grip",
+   "name_hint": "F18"
+  },
+  {
+   "id": "grip_tm_f16",
+   "name": "TM F-16C Viper Grip",
+   "manufacturer": "Thrustmaster",
+   "slot": "stick",
+   "search": "Thrustmaster TM F-16C Viper Grip grip"
+  },
+  {
+   "id": "grip_virpil_alpha",
+   "name": "Virpil Alpha",
+   "manufacturer": "Virpil",
+   "slot": "stick",
+   "search": "VIRPIL VPC Constellation Alpha grip"
+  },
+  {
+   "id": "grip_virpil_alpha_prime",
+   "name": "Virpil Alpha Prime",
+   "manufacturer": "Virpil",
+   "slot": "stick",
+   "search": "VIRPIL VPC Constellation Alpha Prime grip"
+  },
+  {
+   "id": "grip_virpil_cm3",
+   "name": "Virpil MongoosT-50CM3 Grip",
+   "manufacturer": "Virpil",
+   "slot": "stick",
+   "search": "VIRPIL MongoosT-50CM3 grip"
+  },
+  {
+   "id": "grip_virpil_warbrd",
+   "name": "Virpil WarBRD Grip",
+   "manufacturer": "Virpil",
+   "slot": "stick",
+   "search": "Virpil Virpil WarBRD Grip grip"
+  },
+  {
+   "id": "grip_vkb_mcg",
+   "name": "VKB MCG Pro",
+   "manufacturer": "VKB",
+   "slot": "stick",
+   "search": "VKB MCG Pro grip"
+  },
+  {
+   "id": "grip_vkb_scg",
+   "name": "VKB SCG",
+   "manufacturer": "VKB",
+   "slot": "stick",
+   "search": "VKB Gladiator SCG grip"
+  },
+  {
+   "id": "grip_ww_f16ex",
+   "name": "WinWing F-16EX Grip",
+   "manufacturer": "WinWing",
+   "slot": "stick",
+   "search": "WinWing WinWing F-16EX Grip grip",
+   "name_hint": "JGRIP-F16|F16EX"
+  },
+  {
+   "id": "grip_ww_f18",
+   "name": "WinWing F/A-18C Grip",
+   "manufacturer": "WinWing",
+   "slot": "stick",
+   "search": "WinWing WinWing F/A-18C Grip grip",
+   "name_hint": "F18 GRIP"
+  },
+  {
+   "id": "grip_rs_f16sgrh",
+   "name": "RealSimulator F-16SGRH",
+   "manufacturer": "RealSimulator",
+   "slot": "stick",
+   "search": "RealSimulator RealSimulator F-16SGRH grip"
+  },
+  {
+   "id": "grip_virpil_apache",
+   "name": "Virpil Apache Grip",
+   "manufacturer": "Virpil",
+   "slot": "collective",
+   "search": "VIRPIL VPC AH-64 collective grip"
+  },
+  {
+   "id": "grip_virpil_collective_head",
+   "name": "Virpil Collective Grip",
+   "manufacturer": "Virpil",
+   "slot": "collective",
+   "search": "VIRPIL Rotor TCS collective grip"
+  },
+  {
+   "id": "grip_ww_collective",
+   "name": "WinWing Apache Collective Grip",
+   "manufacturer": "WinWing",
+   "slot": "collective",
+   "search": "WinWing AH-64 collective grip"
+  }
+ ]
+}
