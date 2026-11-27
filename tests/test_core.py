@@ -1,4 +1,5 @@
 """Core tests against a synthetic DCS tree (no real installation needed)."""
+import io
 import json
 import zipfile
 from pathlib import Path
@@ -6,14 +7,14 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from dcskb.core import images, installer, luatable
+from dcskb.core import cleanup, images, installer, luatable, reminder
 from dcskb.core.detect import connected_devices, detect_installations
 from dcskb.core.gripmap import suggest, translate
 from dcskb.core.guide import build_labels
 from dcskb.core.hardware import HardwareDatabase, Item
-from dcskb.core.models import Binding, DcsInstallation, Module
+from dcskb.core.models import Binding, DcsInstallation, Device, Module, ScanResult
 from dcskb.core.naming import key_label
-from dcskb.core.parser import Scanner, apply_diff
+from dcskb.core.parser import Scanner, apply_diff, mark_connections
 from dcskb.core.render import PageSet, Row, render_pages
 from dcskb.core.service import KneeboardService
 from dcskb.core.storage import Config
@@ -429,3 +430,266 @@ def test_owned_grips_limit_choices(dcs, tmp_path):
     assert offered == {"grip_virpil_alpha": True, "grip_tm_f18": False}
     service.set_grip_owned("grip_virpil_alpha", False)
     assert Config(tmp_path / "home")["owned_grips"] == []
+
+
+def test_reviewed_photo_ends_the_search(tmp_path, monkeypatch):
+    store = images.ImageStore(Config(tmp_path))
+    buffer = io.BytesIO()
+    Image.new("RGB", (800, 800), "teal").save(buffer, "PNG")
+    monkeypatch.setattr(images, "fetch", lambda url, session, limit=0: buffer.getvalue())
+
+    class Unwanted(images.ImageProvider):
+        def search(self, item, session):
+            raise AssertionError("must not be asked")
+
+    item = Item("x", "Thing", image_urls=["https://example.com/thing.png"])
+    got = store.acquire("hw:x", item, providers=[images.ReviewedPhotoProvider(), Unwanted()])
+    assert len(got) == 1 and store.selected("hw:x") == got[0]
+
+
+def test_grip_reminder_pdf(dcs, tmp_path):
+    config = Config(tmp_path / "home")
+    config["output_dir"] = str(tmp_path / "out")
+    service = KneeboardService(config)
+    service.run_scan(dcs, log=lambda m: None)
+    module = service.scan.modules[0]
+    target = tmp_path / "desktop" / reminder.FILE_NAME
+
+    service.generate([module], log=lambda m: None)
+    assert target.read_bytes().startswith(b"%PDF")
+    assert service.grip_assignments([module]) == [("F/A-18C", "TM Warthog Grip", "None")]
+    assert service.write_grip_reminder([module]) == target          # replaces its own file
+
+    target.write_bytes(b"someone else's file")
+    other = service.write_grip_reminder([module])
+    assert other != target and target.read_bytes() == b"someone else's file"
+    assert service.write_grip_reminder([module]) == other           # does not pile up copies
+    many = [(f"Module {n}", "Throttle", "A", "B") for n in range(80)]
+    assert len(reminder.render([("Planes", many), ("Helicopters", many[:3])])) > 1
+    assert len(reminder.render([("Planes", []), ("Helicopters", [])])) == 1
+
+
+def test_reminder_keeps_grip_of_a_base_left_out_of_the_pages(dcs, tmp_path):
+    service = KneeboardService(Config(tmp_path / "home"))
+    service.run_scan(dcs, log=lambda m: None)
+    module, device = service.scan.modules[0], service.scan.devices[STICK]
+    service.set_grip(module, device, "grip_virpil_alpha")
+    for other in list(service.scan.devices.values()):
+        service.set_included(other, False)
+    assert service.grip_assignments([module]) == [("F/A-18C", "Virpil Alpha", "None")]
+
+
+def test_old_ids_of_a_controller_are_flagged():
+    def device(guid, used):
+        return Device(f"Stick {{{guid}}}", "Stick", guid, last_used=used)
+
+    devices = {d.guid: d for d in (device("AAA", 1), device("BBB", 5), device("CCC", 3))}
+    mark_connections(devices, set())                      # none attached: keep the newest
+    assert [g for g, d in devices.items() if not d.stale] == ["BBB"]
+    mark_connections(devices, {"Stick {aaa}"})            # attached one wins, any letter case
+    assert devices["AAA"].connected and not devices["AAA"].stale
+    assert devices["BBB"].stale and devices["CCC"].stale
+    mark_connections(devices, {"Stick {AAA}", "Stick {CCC}"})     # two real twins
+    assert not devices["CCC"].stale and devices["BBB"].stale
+    mark_connections(devices, None)                       # unknown: hide nothing
+    assert not any(d.stale for d in devices.values())
+
+
+def test_windows_attachment_beats_the_log(dcs, monkeypatch):
+    monkeypatch.setattr("dcskb.core.detect.attached_controllers",
+                        lambda: [("Joystick - HOTAS Warthog", GUID.strip("{}"))])
+    result = Scanner(dcs).scan()
+    assert result.devices[STICK].connected is True
+    assert list(result.devices).count(STICK) == 1         # no second entry for the same ID
+
+
+def test_one_entry_per_controller_whatever_the_letter_case(dcs, monkeypatch):
+    mixed = "{ABCDEF00-1111-11ea-8001-444553540000}"
+    first = dcs.input_dir / "FA-18C_hornet" / "joystick"
+    (first / f"Pad {mixed}.diff.lua").write_text(DIFF)
+    # A second aircraft where this controller has only default bindings.
+    second = dcs.input_dir / "Su-27" / "joystick"
+    second.mkdir(parents=True)
+    (second / f"{STICK}.diff.lua").write_text(DIFF)
+    (dcs.install_dir / "Mods/aircraft/FA-18C/entry.lua").write_text(
+        "InputProfiles =\n{\n ['FA-18C_hornet'] = current_mod_path .. '/Input/FA-18C/',\n"
+        " ['su-27'] = current_mod_path .. '/Input/FA-18C/',\n}\n")
+    monkeypatch.setattr("dcskb.core.detect.attached_controllers",
+                        lambda: [("Pad", mixed.strip("{}").upper())])
+    result = Scanner(dcs).scan()
+    assert [k for k in result.devices if k.startswith("Pad ")] == [f"Pad {mixed}"]
+    assert all(k == f"Pad {mixed}" for m in result.modules for k in m.bindings if k.startswith("Pad "))
+
+
+def test_bindings_left_under_an_old_id_are_reported(tmp_path):
+    service = KneeboardService(Config(tmp_path))
+    old = Device("Collective {OLD}", "Collective", "OLD", connected=False, stale=True)
+    new = Device("Collective {NEW}", "Collective", "NEW", connected=True)
+    bound = [Binding("JOY_BTN1", "Fire")]
+    apache = Module("a", "Apache", "a", {old.key: bound})
+    shark = Module("k", "Shark", "k", {old.key: bound, new.key: bound})
+    service.scan = ScanResult(None, [apache, shark], {old.key: old, new.key: new})
+    assert service.stranded_bindings() == [(old, ["Apache"])]
+    new.connected = False
+    assert service.stranded_bindings() == []
+
+
+def test_cleanup_moves_copies_and_restores(tmp_path):
+    saved = tmp_path / "DCS"
+    root = saved / "Config" / "Input"
+    old, new = "{AAAAAAAA-0000-11ea-8001-444553540000}", "{BBBBBBBB-0000-11ea-8001-444553540000}"
+
+    def put(aircraft, key, text):
+        path = root / aircraft / "joystick" / f"{key}.diff.lua"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    apache_old = put("AH-64D_BLK_II_PLT", f"Collective {old}", "apache")
+    shark_old = put("ka-50", f"Collective {old}", "old shark")
+    shark_new = put("ka-50", f"Collective {new}", "new shark")
+    other = put("ka-50", "Stick {CCCCCCCC-0000-11ea-8001-444553540000}", "unplugged stick")
+    (root / "AH-64D_BLK_II_PLT" / "modifiers.lua").write_text(f"device = Collective {old}")
+    installation = DcsInstallation("DCS", saved)
+    attached = {f"Collective {new.upper()}"}
+
+    assert cleanup.inventory(installation, None) == []          # unknown: touch nothing
+    found = cleanup.inventory(installation, attached)
+    stale = [c for c in found if c.device.stale]
+    assert [c.device.name for c in stale] == ["Collective"] and len(found) == 2
+    assert stale[0].aircraft_only_here == ["AH-64D (Pilot)"]
+
+    backup, report = cleanup.clean(installation, stale, transfer=True)
+    copied = root / "AH-64D_BLK_II_PLT" / "joystick" / f"{stale[0].successor}.diff.lua"
+    assert copied.read_text() == "apache" and not apache_old.exists() and not shark_old.exists()
+    assert shark_new.read_text() == "new shark" and other.exists()
+    assert not report["failed"] and report["notes"]               # modifier warning
+    assert backup.parent.name == cleanup.BACKUP_FOLDER and cleanup.backups(installation) == [backup]
+
+    result = cleanup.restore(installation, backup)
+    assert apache_old.read_text() == "apache" and shark_old.read_text() == "old shark"
+    assert not copied.exists() and not result["failed"]
+    assert cleanup.backups(installation) == []
+
+
+def test_cleanup_restore_never_replaces_newer_files(tmp_path):
+    saved = tmp_path / "DCS"
+    path = saved / "Config/Input/ka-50/joystick/Pad {AAAAAAAA-0000-11ea-8001-444553540000}.diff.lua"
+    path.parent.mkdir(parents=True)
+    path.write_text("before")
+    installation = DcsInstallation("DCS", saved)
+    backup, _ = cleanup.clean(installation, cleanup.inventory(installation, set()), transfer=True)
+    assert not path.exists()
+    path.write_text("made by DCS later")
+    result = cleanup.restore(installation, backup)
+    assert path.read_text() == "made by DCS later" and result["kept"]
+    assert cleanup.backups(installation) == [backup]              # still restorable
+
+    record = backup / cleanup.RECORD
+    record.write_text(json.dumps({"moved": ["../../evil.diff.lua"]}))
+    assert cleanup.restore(installation, backup)["failed"]
+
+
+def test_throttle_or_collective_per_module(tmp_path):
+    service = KneeboardService(Config(tmp_path))
+    names = {"T": "Throttle - HOTAS Warthog", "C": "LEFT VPC Rotor TCS PLUS",
+             "S": "Joystick - HOTAS Warthog"}
+    devices = {k: Device(f"{v} {{{k}}}", v, k, connected=True) for k, v in names.items()}
+    bound = {d.key: [Binding("JOY_BTN1", "Fire")] for d in devices.values()}
+    apache, hornet = Module("AH-64D_BLK_II_PLT", "AH-64D", "a", dict(bound)), \
+        Module("FA-18C_hornet", "F/A-18C", "f", dict(bound))
+    service.scan = ScanResult(None, [apache, hornet], {d.key: d for d in devices.values()})
+    service.config["grips"] = {apache.folder: {devices["C"].key: "grip_virpil_apache"}}
+
+    def used(module):
+        return sorted(d.guid for d in service.included_devices(module))
+
+    # Not answered yet: a collective was found, so helicopters default to it.
+    assert service.has_collective()
+    assert used(apache) == ["C", "S"] and used(hornet) == ["S", "T"]
+    assert "Apache" in service.grip_assignments([apache])[0][2]
+
+    service.set_left_hand(hornet, "both")
+    assert used(hornet) == ["C", "S", "T"]
+    service.set_has_collective(False)
+    assert used(apache) == ["S", "T"] and used(hornet) == ["S", "T"]
+    assert service.grip_assignments([apache])[0][2] == "None"
+    assert Config(tmp_path)["has_collective"] is False          # remembered
+
+    service.set_has_collective(True)
+    assert service.left_hand(hornet) == "both"                  # the earlier choice survived
+    service.reset_left_hands()
+    assert (service.left_hand(apache), service.left_hand(hornet)) == ("collective", "throttle")
+
+    del service.scan.devices[devices["C"].key]
+    service.config["has_collective"] = None
+    assert not service.has_collective() and service.left_hand(apache) == "throttle"
+
+
+def test_planes_and_helicopters_are_separated():
+    modules = [Module(f, f, f) for f in ("FA-18C_hornet", "AH-64D_BLK_II_PLT", "UH-1H", "A-10C",
+                                         "ka-50", "mi-8mt", "SA342 Pilot", "F-14_RIO")]
+    groups = dict(KneeboardService.by_aircraft_type(modules))
+    assert [m.folder for m in groups["Planes"]] == ["FA-18C_hornet", "A-10C", "F-14_RIO"]
+    assert len(groups["Helicopters"]) == 5
+
+
+def test_crowded_wide_panel_uses_the_table_layout(tmp_path):
+    wide = tmp_path / "panel.png"
+    Image.new("RGB", (1500, 600), "grey").save(wide)
+    rows = [Row(f"JOY_BTN{n}", f"Key {n}", ["Function"]) for n in range(1, 31)]
+    points = {r.key: [(n % 10) / 10, n / 40] for n, r in enumerate(rows)}
+    crowded = PageSet("Jet", "Panel", "", rows, image=wide, hotspots=points, views=[(wide, points)])
+    guide, table = (render_pages(crowded, "day", layout) for layout in ("guide", "table"))
+    assert [p.tobytes() for p in guide] == [p.tobytes() for p in table]
+    few = PageSet("Jet", "Panel", "", rows[:6], image=wide, hotspots=points, views=[(wide, points)])
+    assert render_pages(few, "day", "guide")[0].tobytes() != \
+        render_pages(few, "day", "table")[0].tobytes()
+
+
+def test_choose_which_pages_are_installed(dcs, tmp_path):
+    config = Config(tmp_path / "home")
+    config["output_dir"] = str(tmp_path / "out")
+    service = KneeboardService(config)
+    service.installations = [dcs]
+    service.run_scan(dcs, log=lambda m: None)
+    module = service.scan.modules[0]
+    config["modules"][module.folder] = {"selected": True, "install": True}
+    results = service.generate([module], log=lambda m: None)
+    result = results[0]
+    assert len(result.keys) == len(result.files) >= 2
+
+    def pages(items):
+        return sorted(i.source.name for i in items if i.target.suffix == ".png")
+
+    everything = service.install_plan(results)
+    assert len(pages(everything)) == len(result.files)          # all ticked by default
+    installer.execute(everything, service.install_manifest)
+
+    service.set_page_selected(result, 0, False)
+    chosen = service.install_plan(results)
+    assert result.files[0].name not in pages(chosen)
+    assert [p.name for p in service.outdated_pages(results, chosen)] == [result.files[0].name]
+    config["modules"][module.folder]["install"] = False
+    assert service.outdated_pages(results, []) == []            # untouched aircraft stay
+
+    again = service.generate([module], log=lambda m: None)      # choice survives regeneration
+    assert not service.page_selected(again[0], 0)
+    assert Config(tmp_path / "home")["skipped_pages"]
+    service.set_page_selected(again[0], 0, True)
+    assert not config["skipped_pages"]
+
+
+def test_two_controllers_of_one_model_are_chosen_separately(tmp_path):
+    config = Config(tmp_path / "home")
+    config["output_dir"] = str(tmp_path / "out")
+    service = KneeboardService(config)
+    devices = [Device(f"F16 MFD {n} {{{n}}}", f"F16 MFD {n}", str(n), connected=True)
+               for n in (1, 2)]
+    module = Module("FA-18C_hornet", "F/A-18C", "FA-18C_hornet",
+                    {d.key: [Binding("JOY_BTN1", f"Left {d.guid}")] for d in devices})
+    service.scan = ScanResult(None, [module], {d.key: d for d in devices})
+    result = service.generate([module], log=lambda m: None)[0]
+    assert len(set(result.keys)) == 2 and len(set(result.labels)) == 2
+    service.set_page_selected(result, 0, False)
+    assert [service.page_selected(result, i) for i in (0, 1)] == [False, True]

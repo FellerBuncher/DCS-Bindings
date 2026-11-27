@@ -34,6 +34,13 @@ def module_info(folder: str) -> tuple[str, str] | None:
     return folder, folder
 
 
+_HELICOPTERS = ("ah-64", "ka-50", "mi-8", "mi-24", "uh-1", "ch-47", "sa342", "oh58", "oh-58")
+
+
+def is_helicopter(folder: str) -> bool:
+    return folder.lower().startswith(_HELICOPTERS)
+
+
 def extra_kneeboard_ids(folder: str) -> list[str]:
     """Other unit types sharing this input profile (e.g. SA342 variants)."""
     entry = _catalogue()["modules"].get(folder.lower()) or {}

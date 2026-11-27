@@ -11,7 +11,10 @@
    ],
    "slot": "stick",
    "native_grip": "grip_tm_warthog",
-   "search": "Thrustmaster HOTAS Warthog joystick"
+   "search": "Thrustmaster HOTAS Warthog joystick",
+   "image_urls": [
+    "https://cdn.shopify.com/s/files/1/0529/6298/4110/products/TRM-001-A.jpg?v=1613384962"
+   ]
   },
   {
    "id": "tm_warthog_throttle",
@@ -65,7 +68,10 @@
     "JOY_RZ": "Left Throttle",
     "JOY_SLIDER1": "Friction Slider"
    },
-   "search": "Thrustmaster HOTAS Warthog dual throttle top view"
+   "search": "Thrustmaster HOTAS Warthog dual throttle top view",
+   "image_urls": [
+    "https://cdn.shopify.com/s/files/1/0529/6298/4110/products/TRM-002-A.jpg?v=1613384980"
+   ]
   },
   {
    "id": "tm_cougar_mfd",
@@ -106,7 +112,10 @@
     "JOY_BTN27": "Rocker 27",
     "JOY_BTN28": "Rocker 28"
    },
-   "search": "Thrustmaster MFD Cougar pack"
+   "search": "Thrustmaster MFD Cougar pack",
+   "image_urls": [
+    "https://cdn.shopify.com/s/files/1/0529/6298/4110/products/TRM-010-A.jpg?v=1613385104"
+   ]
   },
   {
    "id": "tm_t16000",
@@ -116,7 +125,10 @@
    "match": [
     "T\\.16000M"
    ],
-   "search": "Thrustmaster T.16000M"
+   "search": "Thrustmaster T.16000M",
+   "image_urls": [
+    "https://cdn.shopify.com/s/files/1/0529/6298/4110/products/TRM-011-A.jpg?v=1613385117"
+   ]
   },
   {
    "id": "tm_twcs",
@@ -126,7 +138,10 @@
    "match": [
     "TWCS"
    ],
-   "search": "Thrustmaster TWCS Throttle"
+   "search": "Thrustmaster TWCS Throttle",
+   "image_urls": [
+    "https://cdn.shopify.com/s/files/1/0635/7709/6450/files/TWCS-Throttle-thrustmaster-simufy_5.jpg?v=1708518994"
+   ]
   },
   {
    "id": "tm_tpr",
@@ -137,7 +152,10 @@
     "TPR T\\.Pendular",
     "T-Pendular"
    ],
-   "search": "Thrustmaster TPR pendular rudder pedals"
+   "search": "Thrustmaster TPR pendular rudder pedals",
+   "image_urls": [
+    "https://cdn.shopify.com/s/files/1/0635/7709/6450/files/TPR-Thrustmaster-Pendular-Rudder-thrustmaster-simufy_2.jpg?v=1708600891"
+   ]
   },
   {
    "id": "tm_tfrp",
@@ -148,7 +166,10 @@
     "T-Rudder",
     "TFRP"
    ],
-   "search": "Thrustmaster TFRP Rudder Pedals"
+   "search": "Thrustmaster TFRP Rudder Pedals",
+   "image_urls": [
+    "https://cdn.shopify.com/s/files/1/0635/7709/6450/files/T-Flight-Rudder-Pedals-thrustmaster-simufy_2.jpg?v=1708600686"
+   ]
   },
   {
    "id": "tm_cougar_stick",
@@ -173,6 +194,9 @@
    "search": "VIRPIL VPC Rotor TCS Plus collective base",
    "urls": [
     "https://virpil-controls.eu/vpc-rotor-tcs-plus-base-upgraded.html"
+   ],
+   "image_urls": [
+    "https://cdn.shopify.com/s/files/1/0635/7709/6450/files/Base-VPC-Rotor-TCS-Collective-virpil-controls-simufy_2.jpg?v=1737916973"
    ]
   },
   {
@@ -186,7 +210,10 @@
     "VPC-Throttle",
     "L-VPC Throttle"
    ],
-   "search": "VIRPIL VPC MongoosT-50CM3 throttle"
+   "search": "VIRPIL VPC MongoosT-50CM3 throttle",
+   "image_urls": [
+    "https://cdn.shopify.com/s/files/1/0878/8620/1169/files/VirpilControlsMongoosT-50CM3Throttle-front-side.webp?v=1763821070"
+   ]
   },
   {
    "id": "virpil_cm3_base",
@@ -199,7 +226,10 @@
     "R-VPC Stick MT-50"
    ],
    "slot": "stick",
-   "search": "VIRPIL VPC MongoosT-50CM3 base"
+   "search": "VIRPIL VPC MongoosT-50CM3 base",
+   "image_urls": [
+    "https://cdn.shopify.com/s/files/1/0878/8620/1169/files/VirpilControlsMongoosT-50CM3Base-frontside.jpg?v=1763820343"
+   ]
   },
   {
    "id": "virpil_warbrd_base",
@@ -210,7 +240,10 @@
     "VPC.*WarBRD"
    ],
    "slot": "stick",
-   "search": "Virpil WarBRD Base"
+   "search": "Virpil WarBRD Base",
+   "image_urls": [
+    "https://cdn.shopify.com/s/files/1/0878/8620/1169/files/VirpilControlsWarBRD-DBase-frontside.jpg?v=1763824944"
+   ]
   },
   {
    "id": "virpil_panel",
@@ -220,7 +253,10 @@
    "match": [
     "VPC.*(Control Panel|SharKa|Panel #)"
    ],
-   "search": "Virpil VPC Control Panel"
+   "search": "Virpil VPC Control Panel",
+   "image_urls": [
+    "https://cdn.shopify.com/s/files/1/0635/7709/6450/files/VPC-Control-Panel-_3-virpil-controls-simufy_7.jpg?v=1737912280"
+   ]
   },
   {
    "id": "virpil_pedals",
@@ -230,7 +266,10 @@
    "match": [
     "VPC.*(Rudder|Pedals|ACE)"
    ],
-   "search": "Virpil VPC Rudder Pedals"
+   "search": "Virpil VPC Rudder Pedals",
+   "image_urls": [
+    "https://cdn.shopify.com/s/files/1/0878/8620/1169/files/Virpil_Controls_R1_Falcon_Rudder_Pedals_-_front_-_side.jpg?v=1763820733"
+   ]
   },
   {
    "id": "vkb_gunfighter",
@@ -241,7 +280,10 @@
     "Gunfighter"
    ],
    "slot": "stick",
-   "search": "VKB Gunfighter joystick base"
+   "search": "VKB Gunfighter joystick base",
+   "image_urls": [
+    "https://cdn.shopify.com/s/files/1/0692/7312/5150/files/1_34267c82-caeb-423c-b27d-f0981332ac79.png?v=1766551181"
+   ]
   },
   {
    "id": "vkb_gladiator",
@@ -264,7 +306,10 @@
     "VKB.*T-Rudder",
     "T-Rudders"
    ],
-   "search": "VKB T-Rudder Pedals"
+   "search": "VKB T-Rudder Pedals",
+   "image_urls": [
+    "https://cdn.shopify.com/s/files/1/0692/7312/5150/files/f7bfaaa8-9dd7-458c-9c8a-be4c805a82e6.png?v=1766551110"
+   ]
   },
   {
    "id": "vkb_stecs",
@@ -274,7 +319,10 @@
    "match": [
     "STECS"
    ],
-   "search": "VKB STECS Throttle"
+   "search": "VKB STECS Throttle",
+   "image_urls": [
+    "https://cdn.shopify.com/s/files/1/0692/7312/5150/files/Untitled-1_6e1a1ba8-5d6e-4017-8cab-03be1f385a8e.png?v=1766551948"
+   ]
   },
   {
    "id": "ww_orion_stick",
@@ -391,7 +439,10 @@
    "match": [
     "Saitek.*(Switch|Multi|Radio) Panel"
    ],
-   "search": "Saitek Pro Flight Panel"
+   "search": "Saitek Pro Flight Panel",
+   "image_urls": [
+    "https://resource.logitechg.com/w_416,h_312,ar_4:3,c_pad,q_auto,f_auto,dpr_1.0/d_transparent.gif/content/dam/products/gaming/flight/flight-sim-switch-panel/945-000030/flight-sim-switch-panel6.png"
+   ]
   },
   {
    "id": "moza_ab9",
@@ -402,7 +453,10 @@
     "MOZA AB9"
    ],
    "slot": "stick",
-   "search": "MOZA AB9 force feedback flight base"
+   "search": "MOZA AB9 force feedback flight base",
+   "image_urls": [
+    "https://cdn.shopify.com/s/files/1/0529/6298/4110/files/MOZ-001-A.jpg?v=1739400025"
+   ]
   },
   {
    "id": "moza_mtp",
@@ -413,7 +467,10 @@
     "MOZA MTP",
     "MOZA MTLP"
    ],
-   "search": "MOZA MTP Throttle Panel"
+   "search": "MOZA MTP Throttle Panel",
+   "image_urls": [
+    "https://cdn.shopify.com/s/files/1/0529/6298/4110/files/MOZ-010-A.jpg?v=1747641191"
+   ]
   },
   {
    "id": "vpforce_rhino_base",
@@ -448,7 +505,10 @@
     "F16SGRH"
    ],
    "slot": "stick",
-   "search": "RealSimulator FSSB Base"
+   "search": "RealSimulator FSSB Base",
+   "image_urls": [
+    "https://realsimulator.com/wp-content/uploads/2020/01/FSSB_R3_2021.jpg"
+   ]
   },
   {
    "id": "ch_pedals",
@@ -472,13 +532,53 @@
   },
   {
    "id": "a10c_ufc",
-   "name": "A-10C UFC Panel",
-   "manufacturer": "Generic",
+   "name": "A-10C UFC",
+   "manufacturer": "Buddy-Fox",
    "kind": "ufc",
    "match": [
     "^A10C UFC"
    ],
-   "search": "A-10C UFC USB panel home cockpit"
+   "search": "Buddy-Fox A-10C UFC",
+   "image_urls": [
+    "https://web.archive.org/web/20190826065752im_/https://www.buddy-fox.com/wp-content/uploads/2018/04/faded-3-1.jpg"
+   ],
+   "controls": {
+    "JOY_BTN1": "STEER Up",
+    "JOY_BTN2": "Key 1",
+    "JOY_BTN3": "Key 2",
+    "JOY_BTN4": "Key 4",
+    "JOY_BTN5": "Key 5",
+    "JOY_BTN6": "STEER Down",
+    "JOY_BTN7": "Key 7",
+    "JOY_BTN8": "Key 8",
+    "JOY_BTN9": "Key 3",
+    "JOY_BTN10": "HACK",
+    "JOY_BTN11": "Key 6",
+    "JOY_BTN12": "Key 0",
+    "JOY_BTN13": "Key 9",
+    "JOY_BTN14": "SPC",
+    "JOY_BTN15": "FUNC",
+    "JOY_BTN16": "ENT",
+    "JOY_BTN17": "LTR",
+    "JOY_BTN18": "MK",
+    "JOY_BTN19": "CLR",
+    "JOY_BTN20": "ALT ALRT",
+    "JOY_BTN21": "Master Caution",
+    "JOY_BTN22": "COM 1",
+    "JOY_BTN23": "COM SEC",
+    "JOY_BTN24": "IFF",
+    "JOY_BTN25": "COM 2",
+    "JOY_BTN26": "ECCM",
+    "JOY_BTN27": "IDM",
+    "JOY_BTN28": "DATA Up",
+    "JOY_BTN29": "SEL Up",
+    "JOY_BTN30": "DEPR Up",
+    "JOY_BTN31": "DATA Down",
+    "JOY_BTN32": "SEL Down",
+    "JOY_BTN33": "DEPR Down",
+    "JOY_BTN34": "INTEN Left",
+    "JOY_BTN35": "INTEN Right"
+   }
   }
  ],
  "grips": [
@@ -515,7 +615,10 @@
     "JOY_X": "Stick Roll",
     "JOY_Y": "Stick Pitch"
    },
-   "layout": "warthog_stick"
+   "layout": "warthog_stick",
+   "image_urls": [
+    "https://cdn.shopify.com/s/files/1/0529/6298/4110/products/TRM-001-A.jpg?v=1613384962"
+   ]
   },
   {
    "id": "grip_tm_f18",
@@ -523,28 +626,40 @@
    "manufacturer": "Thrustmaster",
    "slot": "stick",
    "search": "Thrustmaster TM F/A-18C Grip grip",
-   "name_hint": "F18"
+   "name_hint": "F18",
+   "image_urls": [
+    "https://cdn.shopify.com/s/files/1/0457/1987/9831/files/stickFA18product-2000_2_09598a4c-5131-4bd5-8a32-2a3b7f2a82e9.jpg?v=1745929577"
+   ]
   },
   {
    "id": "grip_tm_f16",
    "name": "TM F-16C Viper Grip",
    "manufacturer": "Thrustmaster",
    "slot": "stick",
-   "search": "Thrustmaster TM F-16C Viper Grip grip"
+   "search": "Thrustmaster TM F-16C Viper Grip grip",
+   "image_urls": [
+    "https://cdn.shopify.com/s/files/1/0635/7709/6450/files/F-16C-VIPER-HOTAS-Add-On-Grip-thrustmaster-simufy_2.jpg?v=1708599551"
+   ]
   },
   {
    "id": "grip_virpil_alpha",
    "name": "Virpil Alpha",
    "manufacturer": "Virpil",
    "slot": "stick",
-   "search": "VIRPIL VPC Constellation Alpha grip"
+   "search": "VIRPIL VPC Constellation Alpha grip",
+   "image_urls": [
+    "http://us.virpil-controls.com/cdn/shop/files/VPC-009-PRIME-R_2024_01.jpg?v=1785803386"
+   ]
   },
   {
    "id": "grip_virpil_alpha_prime",
    "name": "Virpil Alpha Prime",
    "manufacturer": "Virpil",
    "slot": "stick",
-   "search": "VIRPIL VPC Constellation Alpha Prime grip"
+   "search": "VIRPIL VPC Constellation Alpha Prime grip",
+   "image_urls": [
+    "https://cdn.shopify.com/s/files/1/0692/7312/5150/files/vpc-009-prime-l_2024_03.jpg?v=1770632788"
+   ]
   },
   {
    "id": "grip_virpil_cm3",
@@ -565,14 +680,20 @@
    "name": "VKB MCG Pro",
    "manufacturer": "VKB",
    "slot": "stick",
-   "search": "VKB MCG Pro grip"
+   "search": "VKB MCG Pro grip",
+   "image_urls": [
+    "https://flightsimcontrols.com/wp-content/uploads/2017/10/MCG1.jpg"
+   ]
   },
   {
    "id": "grip_vkb_scg",
    "name": "VKB SCG",
    "manufacturer": "VKB",
    "slot": "stick",
-   "search": "VKB Gladiator SCG grip"
+   "search": "VKB Gladiator SCG grip",
+   "image_urls": [
+    "https://cdn.shopify.com/s/files/1/0692/7312/5150/files/74_GNX-EVO_OMNI-THRT-R-P_1024_1_-_no_logo_1f0fec8a-4b8e-46d1-b72e-ec01dfb4038a.webp?v=1766552050"
+   ]
   },
   {
    "id": "grip_ww_f16ex",
@@ -595,21 +716,30 @@
    "name": "RealSimulator F-16SGRH",
    "manufacturer": "RealSimulator",
    "slot": "stick",
-   "search": "RealSimulator RealSimulator F-16SGRH grip"
+   "search": "RealSimulator RealSimulator F-16SGRH grip",
+   "image_urls": [
+    "https://realsimulator.com/wp-content/uploads/2020/02/F16SGRH_product.jpg"
+   ]
   },
   {
    "id": "grip_virpil_apache",
-   "name": "Virpil Apache Grip",
+   "name": "Virpil Dual-SF (Apache-64) Grip",
    "manufacturer": "Virpil",
    "slot": "collective",
-   "search": "VIRPIL VPC AH-64 collective grip"
+   "search": "VIRPIL Dual-SF collective grip",
+   "image_urls": [
+    "https://cdn.shopify.com/s/files/1/0950/8264/3722/files/VPC-014_03.jpg?v=1785818867"
+   ]
   },
   {
    "id": "grip_virpil_collective_head",
-   "name": "Virpil Collective Grip",
+   "name": "Virpil Hawk-60 Grip",
    "manufacturer": "Virpil",
    "slot": "collective",
-   "search": "VIRPIL Rotor TCS collective grip"
+   "search": "VIRPIL Hawk-60 collective grip",
+   "image_urls": [
+    "https://cdn.shopify.com/s/files/1/0950/8264/3722/files/virpil-controls-hawk-60-collective-grip.774.jpg?v=1784073721"
+   ]
   },
   {
    "id": "grip_ww_collective",
@@ -617,6 +747,16 @@
    "manufacturer": "WinWing",
    "slot": "collective",
    "search": "WinWing AH-64 collective grip"
+  },
+  {
+   "id": "grip_virpil_sharka",
+   "manufacturer": "Virpil",
+   "slot": "collective",
+   "name": "Virpil SharKa-50 Grip",
+   "search": "VIRPIL SharKa-50 collective grip",
+   "image_urls": [
+    "https://cdn.shopify.com/s/files/1/0950/8264/3722/files/VPC-011_01-e.jpg?v=1785818375"
+   ]
   }
  ]
 }

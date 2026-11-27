@@ -24,6 +24,7 @@ def selftest(report: Path) -> int:
             app = QApplication.instance() or QApplication(sys.argv[:1])
             service = KneeboardService()
             service.config["output_dir"] = str(Path(temp) / "out")
+            service.config["reminder_dir"] = str(Path(temp) / "desktop")
             window = MainWindow(service)
             if window.logo.pixmap().isNull() or window.windowIcon().pixmap(32).isNull():
                 raise RuntimeError("bundled logo or icon missing")
@@ -41,6 +42,7 @@ def selftest(report: Path) -> int:
                 if scan.modules:
                     results = service.generate(scan.modules[:2], log=messages.append)
                     lines.append(f"pages generated: {sum(len(r.files) for r in results)}")
+                    lines.append(f"grip reminder PDF: {any(Path(temp, 'desktop').glob('*.pdf'))}")
                     lines += [m for m in messages if m.startswith("ERROR")]
             app.processEvents()
             lines.append("RESULT: OK")

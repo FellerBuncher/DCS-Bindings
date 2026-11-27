@@ -1,4 +1,4 @@
-# Builds dist\DCSKneeboardGenerator.exe (single file, no Python needed to run it).
+# Builds dist\DCS-Bindings.exe (single file, no Python needed to run it).
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 $python = '.venv\Scripts\python.exe'
@@ -8,7 +8,7 @@ if (-not (Test-Path $python)) { throw 'Run run.bat once first to create .venv.' 
 if ($LASTEXITCODE -ne 0) { & $python -m pip install pyinstaller }
 
 & $python -m PyInstaller --noconfirm --clean --onefile --windowed `
-    --name DCSKneeboardGenerator `
+    --name DCS-Bindings `
     --icon "$PSScriptRoot\dcskb\data\app.ico" `
     --add-data "$PSScriptRoot\dcskb\data;dcskb\data" `
     --hidden-import lupa.lua51 `
@@ -21,4 +21,4 @@ if ($LASTEXITCODE -ne 0) { & $python -m pip install pyinstaller }
     --specpath build `
     main.py
 if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed.' }
-Get-Item dist\DCSKneeboardGenerator.exe | Select-Object FullName, @{n = 'MB'; e = { [math]::Round($_.Length / 1MB) } }
+Get-Item dist\DCS-Bindings.exe | Select-Object FullName, @{n = 'MB'; e = { [math]::Round($_.Length / 1MB) } }

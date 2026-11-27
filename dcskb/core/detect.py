@@ -7,6 +7,7 @@ import re
 import sys
 from pathlib import Path
 
+from .directinput import attached_controllers
 from .models import DcsInstallation
 
 VARIANTS = {
@@ -16,23 +17,35 @@ VARIANTS = {
 }
 
 
-def saved_games_root() -> Path:
-    """Ask Windows for the Saved Games folder (users often relocate it)."""
+def _known_folder(d1: int, d2: int, d3: int, d4: tuple) -> Path | None:
+    """Ask Windows where a user folder really is (it may be relocated or in OneDrive)."""
     if sys.platform == "win32":
         class GUID(ctypes.Structure):
             _fields_ = [("d1", ctypes.c_uint32), ("d2", ctypes.c_uint16),
                         ("d3", ctypes.c_uint16), ("d4", ctypes.c_ubyte * 8)]
 
-        # FOLDERID_SavedGames {4C5C32FF-BB9D-43B0-B5B4-2D72E54EAAA4}
-        guid = GUID(0x4C5C32FF, 0xBB9D, 0x43B0,
-                    (ctypes.c_ubyte * 8)(0xB5, 0xB4, 0x2D, 0x72, 0xE5, 0x4E, 0xAA, 0xA4))
+        guid = GUID(d1, d2, d3, (ctypes.c_ubyte * 8)(*d4))
         pointer = ctypes.c_wchar_p()
         if ctypes.windll.shell32.SHGetKnownFolderPath(
                 ctypes.byref(guid), 0, None, ctypes.byref(pointer)) == 0:
             path = Path(pointer.value)
             ctypes.windll.ole32.CoTaskMemFree(pointer)
             return path
-    return Path(os.path.expanduser("~")) / "Saved Games"
+    return None
+
+
+def saved_games_root() -> Path:
+    # FOLDERID_SavedGames {4C5C32FF-BB9D-43B0-B5B4-2D72E54EAAA4}
+    return _known_folder(0x4C5C32FF, 0xBB9D, 0x43B0,
+                         (0xB5, 0xB4, 0x2D, 0x72, 0xE5, 0x4E, 0xAA, 0xA4)) \
+        or Path(os.path.expanduser("~")) / "Saved Games"
+
+
+def desktop_dir() -> Path:
+    # FOLDERID_Desktop {B4BFCC3A-DB2C-424C-B029-7FE99A87C641}
+    return _known_folder(0xB4BFCC3A, 0xDB2C, 0x424C,
+                         (0xB0, 0x29, 0x7F, 0xE9, 0x9A, 0x87, 0xC6, 0x41)) \
+        or Path(os.path.expanduser("~")) / "Desktop"
 
 
 def registry_install_dir(subkey: str) -> Path | None:
@@ -74,6 +87,17 @@ _CREATED = re.compile(r"INPUT \(Main\): created \[.*?\] with full id \[(.+?)\]")
 
 
 def connected_devices(installation: DcsInstallation) -> set[str] | None:
+    """Keys of the controllers attached now; if Windows cannot say, those DCS saw last.
+
+    None when neither source is available.
+    """
+    attached = attached_controllers()
+    if attached is not None:
+        return {f"{name} {{{guid}}}" for name, guid in attached}
+    return logged_devices(installation)
+
+
+def logged_devices(installation: DcsInstallation) -> set[str] | None:
     """Device keys DCS saw on its last start, or None when no log is available."""
     log = installation.saved_games / "Logs" / "dcs.log"
     found: set[str] = set()

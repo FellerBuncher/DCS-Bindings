@@ -107,6 +107,33 @@ def _device_files(joystick_dir: Path):
         yield path, path.name[: -len(".diff.lua")], match["name"].strip(), match["guid"]
 
 
+def guid_of(key: str) -> str:
+    match = re.search(r"\{([^}]+)\}", key)
+    return match[1].lower() if match else ""
+
+
+def mark_connections(devices: dict, connected: set[str] | None) -> None:
+    """Set each device's state and flag old IDs of the same controller.
+
+    Windows hands out a new ID when a controller is re-registered, and DCS keeps the old
+    binding files. Per name: if one is attached the unattached ones are old; if none is,
+    only the most recently used counts.
+    """
+    present = None if connected is None else {guid_of(c) for c in connected}
+    by_name: dict[str, list] = {}
+    for device in devices.values():
+        device.connected = None if present is None else device.guid.lower() in present
+        device.stale = False
+        by_name.setdefault(device.name, []).append(device)
+    for twins in by_name.values():
+        absent = [d for d in twins if d.connected is False]
+        if len(absent) == len(twins):
+            newest = max(absent, key=lambda d: d.last_used)
+            absent = [d for d in absent if d is not newest]
+        for device in absent:
+            device.stale = True
+
+
 class Scanner:
     def __init__(self, installation: DcsInstallation, include_defaults: bool = True,
                  log: Callable[[str], None] = lambda message: None):
@@ -134,7 +161,12 @@ class Scanner:
                          key=lambda p: p.name.lower())
         connected = connected_devices(self.installation)
         if connected is None:
-            result.warnings.append("dcs.log not available - cannot tell which devices are connected.")
+            result.warnings.append("Cannot tell which devices are connected.")
+        else:
+            # One controller must have one key: spell attached IDs the way the files do.
+            spelled = {guid_of(key): key for folder in folders
+                       for _, key, _, _ in _device_files(folder / "joystick")}
+            connected = {spelled.get(guid_of(key), key) for key in connected}
 
         for index, folder in enumerate(folders):
             progress(index, len(folders))
@@ -145,6 +177,7 @@ class Scanner:
                 result.modules.append(module)
                 self.log(f"{module.name}: {module.count()} bindings on {len(module.bindings)} devices")
         progress(len(folders), len(folders))
+        mark_connections(result.devices, connected)
         if not result.modules:
             result.warnings.append("No joystick bindings were found in any module.")
         return result
@@ -160,7 +193,9 @@ class Scanner:
         # Connected devices with untouched (default) bindings have no diff file.
         keys = set(user_files)
         if self.defaults and connected:
-            keys |= {k for k in connected if not is_excluded_device(k) and "{" in k}
+            bound = {guid_of(k) for k in keys}
+            keys |= {k for k in connected
+                     if not is_excluded_device(k) and guid_of(k) and guid_of(k) not in bound}
 
         for key in sorted(keys):
             diff = {}
@@ -199,10 +234,16 @@ class Scanner:
                 continue
             # A disconnected device only matters if the player bound something to it.
             guid = re.search(r"\{(.+)\}", key)
-            is_connected = None if connected is None else key.lower() in {c.lower() for c in connected}
+            is_connected = None if connected is None else \
+                guid_of(key) in {guid_of(c) for c in connected}
             if is_connected is False and not any(b.source == "user" and not b.is_axis for b in bindings):
                 continue
             module.bindings[key] = bindings
-            result.devices.setdefault(key, Device(
+            device = result.devices.setdefault(key, Device(
                 key, template_name(key).strip(), guid[1] if guid else "", is_connected))
+            if key in user_files:
+                try:
+                    device.last_used = max(device.last_used, user_files[key].stat().st_mtime)
+                except OSError:
+                    pass
         return module if module.bindings else None

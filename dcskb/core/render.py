@@ -255,13 +255,21 @@ def _guide_views(spec: PageSet, theme) -> list:
     return [(image, points) for image, points in views if keys & set(points)]
 
 
+def _too_crowded(spec: PageSet, views: list) -> bool:
+    """A wide panel full of keys: arrows from both sides would only tangle."""
+    keys = {r.key for r in spec.rows}
+    return any(image.width > 1.8 * image.height and len(keys & set(points)) > CALLOUT_LIMIT
+               for image, points in views)
+
+
 def render_pages(spec: PageSet, style: str = "day", layout: str = "table"
                  ) -> list[Image.Image]:
     """``layout``: "guide" (labels around the drawing) or "table" (callouts and legend)."""
     if layout == "guide":
         from .guide import render_guide
         views = _guide_views(spec, THEMES.get(style, THEMES["day"]))
-        if views:                           # without a marked drawing use the table
+        # Without a marked drawing, or on a crowded wide panel, use the table.
+        if views and not _too_crowded(spec, views):
             return render_guide(spec, views, style)
     theme = THEMES.get(style, THEMES["day"])
     rows = sorted(spec.rows, key=lambda r: key_sort(r.key))
@@ -297,6 +305,6 @@ def render_pages(spec: PageSet, style: str = "day", layout: str = "table"
     for number, image in enumerate(pages, 1):
         pen = ImageDraw.Draw(image)
         _header(pen, theme, spec, number, len(pages))
-        pen.text((WIDTH - MARGIN, HEIGHT - 20), "DCS Kneeboard Generator",
+        pen.text((WIDTH - MARGIN, HEIGHT - 20), "DCS-Bindings",
                  font=font(22), fill=theme["muted"], anchor="rd")
     return pages

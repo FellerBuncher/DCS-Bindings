@@ -32,7 +32,8 @@ class Item:
     native_grip: str = ""                # grip this base ships with
     name_hint: str = ""                  # regex: grip is named in the device string
     search: str = ""
-    urls: list[str] = field(default_factory=list)
+    urls: list[str] = field(default_factory=list)          # product pages
+    image_urls: list[str] = field(default_factory=list)    # reviewed product photos
     panel: dict = field(default_factory=dict)      # DCS key -> [x, y, shape], 0..1
     custom: bool = False                           # made in the button box editor
 

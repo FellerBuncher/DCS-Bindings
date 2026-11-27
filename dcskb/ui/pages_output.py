@@ -1,4 +1,4 @@
-"""Grip selection, image review, generation/preview and installation."""
+"""Grip selection, image review and generation/preview."""
 from __future__ import annotations
 
 import tempfile
@@ -7,11 +7,11 @@ from urllib.parse import quote_plus
 
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QPixmap
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QListWidget,
-                               QListWidgetItem, QMessageBox, QTreeWidgetItem, QVBoxLayout)
+from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QLabel,
+                               QListWidget, QListWidgetItem, QMessageBox, QTreeWidgetItem, QVBoxLayout)
 from PIL import Image, ImageDraw
 
-from ..core import installer, schematics
+from ..core import schematics
 from ..core.hardware import NO_GRIP
 from ..core.images import ALLOWED_UPLOADS
 from .box_editor import ButtonBoxEditor
@@ -39,7 +39,10 @@ class OwnedGripsPage(Page):
         self.table.blockSignals(True)
         self.table.clear()
         owned = self.service.config["owned_grips"]
-        for slot, label in (("stick", "Stick grip"), ("collective", "Collective grip")):
+        kinds = [("stick", "Stick grip")]
+        if self.service.has_collective():
+            kinds.append(("collective", "Collective grip"))
+        for slot, label in kinds:
             for grip in self.service.hardware.grips_for(slot):
                 item = QTreeWidgetItem(self.table, [grip.name, label])
                 item.setData(0, Qt.UserRole, grip.id)
@@ -69,40 +72,70 @@ class GripPage(Page):
     def __init__(self, window):
         super().__init__(window)
         row = QHBoxLayout()
-        row.addWidget(button("Copy selected row's grip to all aircraft", self._copy))
+        row.addWidget(button("Copy selected row's grip to all of its group", self._copy))
         row.addWidget(button("Button numbers on this base…", self._numbers))
         row.addStretch()
         self.body.addLayout(row)
-        self.table = tree(["Aircraft", "Base", "Grip"], 1)
-        fix_column(self.table, 2, 260)
-        self.body.addWidget(self.table, 1)
+        self.tables = {}
+        self.headings = {}
+        for title in ("Planes", "Helicopters"):
+            heading = QLabel(title)
+            heading.setObjectName("pageTitle")
+            self.body.addWidget(heading)
+            table = tree(["Aircraft", "Base", "Grip"], 1)
+            fix_column(table, 2, 260)
+            table.itemSelectionChanged.connect(lambda t=table: self._only_one_selection(t))
+            self.body.addWidget(table, 1)
+            self.tables[title], self.headings[title] = table, heading
         self.empty = hint("")
         self.body.addWidget(self.empty)
 
+    def _only_one_selection(self, used):
+        if not used.selectedItems():
+            return
+        self.active = used
+        for table in self.tables.values():
+            if table is not used:
+                table.clearSelection()
+
+    def _selected(self):
+        for table in self.tables.values():
+            if table.selectedItems():
+                return table.selectedItems()[0]
+        return None
+
     def enter(self):
-        self.table.clear()
-        for module in self.window.selected_modules():
-            for device in self.service.included_devices(module):
-                component = self.service.component_for(device)
-                if not component or not component.slot:
-                    continue
-                item = QTreeWidgetItem(self.table, [module.name, self.service.device_label(device)])
-                item.setData(0, Qt.UserRole, (module, device))
-                combo = QComboBox()
-                combo.addItem("No grip / not listed", NO_GRIP)
-                current = self.service.grip_id(module, device)
-                for grip, owned in self.service.grip_choices(component.slot, current):
-                    combo.addItem(grip.name if owned else f"{grip.name}  (not in your grips)",
-                                  grip.id)
-                combo.setCurrentIndex(max(0, combo.findData(current)))
-                combo.currentIndexChanged.connect(
-                    lambda _, c=combo, m=module, d=device: self._set_grip(m, d, c.currentData()))
-                self.table.setItemWidget(item, 2, combo)
-        self.empty.setText("" if self.table.topLevelItemCount() else
+        total = 0
+        for title, modules in self.service.by_aircraft_type(self.window.selected_modules()):
+            table = self.tables[title]
+            table.clear()
+            for module in modules:
+                for device in self.service.included_devices(module):
+                    component = self.service.component_for(device)
+                    if not component or not component.slot:
+                        continue
+                    item = QTreeWidgetItem(table, [module.name, self.service.device_label(device)])
+                    item.setData(0, Qt.UserRole, (module, device))
+                    combo = QComboBox()
+                    combo.addItem("No grip / not listed", NO_GRIP)
+                    current = self.service.grip_id(module, device)
+                    for grip, owned in self.service.grip_choices(component.slot, current):
+                        combo.addItem(grip.name if owned else f"{grip.name}  (not in your grips)",
+                                      grip.id)
+                    combo.setCurrentIndex(max(0, combo.findData(current)))
+                    combo.currentIndexChanged.connect(
+                        lambda _, c=combo, m=module, d=device: self._set_grip(m, d, c.currentData()))
+                    table.setItemWidget(item, 2, combo)
+            # A group without any base is hidden so the other gets the room.
+            count = table.topLevelItemCount()
+            table.setVisible(count > 0)
+            self.headings[title].setVisible(count > 0)
+            total += count
+        self.empty.setText("" if total else
                            "None of the selected devices takes an interchangeable grip.")
 
     def _numbers(self):
-        item = self.table.currentItem()
+        item = self._selected()
         if not item:
             self.window.status("Select an aircraft and base first.")
             return
@@ -134,15 +167,17 @@ class GripPage(Page):
         self.window.invalidate()
 
     def _copy(self):
-        item = self.table.currentItem()
+        item = self._selected()
         if not item:
             self.window.status("Select a row first.")
             return
         module, device = item.data(0, Qt.UserRole)
         grip = self.service.grip_id(module, device)
-        for other in self.window.selected_modules():
-            if device.key in other.bindings:
-                self._set_grip(other, device, grip)
+        for _, group in self.service.by_aircraft_type(self.window.selected_modules()):
+            if module in group:
+                for other in group:
+                    if device.key in other.bindings:
+                        self._set_grip(other, device, grip)
         self.enter()
 
 
@@ -257,8 +292,9 @@ class ImagePage(Page):
             return False
         return QMessageBox.question(
             self, "Search online",
-            "The product names of these devices will be sent to an image search engine and "
-            "pictures will be downloaded into the app's cache. Continue?") == QMessageBox.Yes
+            "The product names of these devices will be sent to manufacturer sites, flight-sim "
+            "shops and image search, and pictures will be downloaded into the app's cache. "
+            "Continue?") == QMessageBox.Yes
 
     def _acquire(self, profiles):
         if not profiles:
@@ -367,7 +403,8 @@ class ImagePage(Page):
 class GeneratePage(Page):
     title = "Kneeboard Generation"
     explanation = ("Pages are written to your output folder first (not into DCS), together with "
-                   "GripAssignments.txt. Click a page to preview it.")
+                   "GripAssignments.txt. A PDF listing the grips to use per module is saved to your "
+                   "desktop. Click a page to preview it.")
 
     def __init__(self, window):
         super().__init__(window)
@@ -383,6 +420,8 @@ class GeneratePage(Page):
         self.layout_box.setCurrentIndex(
             max(0, self.layout_box.findData(self.service.config["page_layout"])))
         row.addWidget(self.layout_box)
+        self.style_box.currentIndexChanged.connect(lambda _: self._remember())
+        self.layout_box.currentIndexChanged.connect(lambda _: self._remember())
         row.addWidget(button("Output folder…", self._folder))
         row.addWidget(button("Open folder", self._open))
         row.addStretch()
@@ -401,6 +440,12 @@ class GeneratePage(Page):
     def enter(self):
         self.where.setText(f"Output folder: {self.service.config.output_dir}")
         self._fill()
+
+    def _remember(self):
+        self.service.config["page_style"] = self.style_box.currentData()
+        self.service.config["page_layout"] = self.layout_box.currentData()
+        self.service.config.save()
+        self.window.invalidate()
 
     def _folder(self):
         folder = QFileDialog.getExistingDirectory(self, "Output folder")
@@ -426,7 +471,8 @@ class GeneratePage(Page):
             self.window.generated = results
             self._fill()
             pages = sum(len(r.files) for r in results)
-            self.window.status(f"Generated {pages} page(s) for {len(results)} module(s).")
+            self.window.status(f"Generated {pages} page(s) for {len(results)} module(s). The grip "
+                               f"reminder PDF is in {self.service.config.reminder_dir}.")
 
         self.window.run_task(
             "Generating kneeboards",
@@ -448,108 +494,3 @@ class GeneratePage(Page):
 
     def ready(self):
         return "" if self.window.generated else "Generate the kneeboards first."
-
-
-class InstallPage(Page):
-    title = "Installation"
-    explanation = ("Review what will be copied into your DCS Kneeboard folders. Existing files are "
-                   "never overwritten unless you choose Replace for them.")
-
-    def __init__(self, window):
-        super().__init__(window)
-        self.items: list[installer.InstallItem] = []
-        self.stale: list[Path] = []
-        self.summary = hint("")
-        self.body.addWidget(self.summary)
-        row = QHBoxLayout()
-        row.addWidget(hint("All existing files:"))
-        for text, value in (("Replace", installer.REPLACE), ("Skip", installer.SKIP),
-                            ("Rename", installer.RENAME)):
-            row.addWidget(button(text, lambda v=value: self._all(v)))
-        row.addStretch()
-        row.addWidget(button("Refresh", self.enter))
-        self.install_button = button("Install", self.install, primary=True)
-        row.addWidget(self.install_button)
-        self.body.addLayout(row)
-        self.table = tree(["Destination", "State", "Action"])
-        fix_column(self.table, 2, 170)
-        self.body.addWidget(self.table, 1)
-        self.remove_stale = QCheckBox("")
-        self.body.addWidget(self.remove_stale)
-
-    def enter(self):
-        wanted = [r for r in self.window.generated if self.window.module_state(r.module)["install"]]
-        self.items = self.service.install_plan(wanted) if wanted else []
-        folders = {i.target.parent for i in self.items}
-        self.stale = installer.stale_files(self.service.install_manifest, folders,
-                                           {i.target for i in self.items})
-        self.table.clear()
-        root = self.service.current_installation().kneeboard_dir
-        states = {"new": "new file", "identical": "already installed", "conflict": "FILE EXISTS"}
-        for item in self.items:
-            row = QTreeWidgetItem(self.table, [str(item.target.relative_to(root)), states[item.status]])
-            row.setToolTip(0, str(item.target))
-            if item.status == "conflict":
-                combo = QComboBox()
-                for text, value in (("Skip", installer.SKIP), ("Replace", installer.REPLACE),
-                                    ("Rename new file", installer.RENAME)):
-                    combo.addItem(text, value)
-                combo.setCurrentIndex(combo.findData(item.resolution))
-                combo.currentIndexChanged.connect(
-                    lambda _, c=combo, i=item: setattr(i, "resolution", c.currentData()))
-                self.table.setItemWidget(row, 2, combo)
-        conflicts = sum(i.status == "conflict" for i in self.items)
-        if self.items:
-            self.summary.setText(f"Destination: {root}\n{len(self.items)} file(s), "
-                                 f"{conflicts} already present with different content.")
-        else:
-            self.summary.setText("No module is set to 'Generate and install' (see Module Review), or "
-                                 "nothing has been generated. Your pages are in the output folder.")
-        self.install_button.setEnabled(bool(self.items))
-        self.remove_stale.setChecked(False)
-        self.remove_stale.setVisible(bool(self.stale))
-        self.remove_stale.setText(f"Also delete {len(self.stale)} outdated page(s) that this app "
-                                  f"installed earlier")
-        self.remove_stale.setToolTip("\n".join(map(str, self.stale)))
-
-    def _all(self, resolution):
-        for item in self.items:
-            if item.status == "conflict":
-                item.resolution = resolution
-        for index, item in enumerate(self.items):
-            combo = self.table.itemWidget(self.table.topLevelItem(index), 2)
-            if combo:
-                combo.setCurrentIndex(combo.findData(item.resolution))
-
-    def install(self):
-        replaced = sum(i.status == "conflict" and i.resolution == installer.REPLACE for i in self.items)
-        delete = self.stale if self.remove_stale.isChecked() else []
-        message = f"Copy pages into DCS now?\n\n{replaced} existing file(s) will be replaced."
-        if delete:
-            message += f"\n{len(delete)} outdated page(s) will be permanently deleted."
-        if QMessageBox.question(self, "Install kneeboards", message) != QMessageBox.Yes:
-            return
-        items = list(self.items)
-
-        def work(log, progress):
-            report = installer.execute(items, self.service.install_manifest)
-            for path in delete:
-                try:
-                    path.unlink()
-                    log(f"removed outdated {path.name}")
-                except OSError as exc:
-                    report["failed"].append(f"{path}: {exc}")
-            for kind, paths in report.items():
-                for path in paths:
-                    log(f"{kind}: {path}")
-            return report
-
-        def finished(report):
-            self.enter()
-            text = ", ".join(f"{len(v)} {k}" for k, v in report.items() if v) or "nothing to do"
-            self.window.status(f"Installation finished: {text}.")
-            if report["failed"]:
-                self.window.warn("Some files could not be written (is DCS running, or the folder "
-                                 "read-only?):\n" + "\n".join(report["failed"][:8]))
-
-        self.window.run_task("Installing", work, finished)

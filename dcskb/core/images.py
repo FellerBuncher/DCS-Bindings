@@ -28,7 +28,7 @@ MAX_PIXELS = 40_000_000
 GOOD_SIDE = 600
 MIN_SIDE = 300
 # Generic client name: no personal details are ever sent.
-HEADERS = {"User-Agent": "DCSKneeboardGenerator/1.0 (desktop app)",
+HEADERS = {"User-Agent": "DCS-Bindings/1.0 (desktop app)",
            "Accept-Language": "en-US,en;q=0.8"}
 PREFERRED_DOMAINS = {"thrustmaster.com": 3, "virpil": 3, "vkb": 3, "winwing": 3, "wwsimstore": 3,
                      "mozaracing": 3, "logitechg.com": 3, "realsimulator": 3, "vpforce": 3,
@@ -123,6 +123,46 @@ class ImageProvider:
         raise NotImplementedError
 
 
+class ReviewedPhotoProvider(ImageProvider):
+    """Photo links checked by eye and shipped in the hardware database."""
+    name = "reviewed photo"
+    trusted = True
+
+    def search(self, item, session):
+        for url in item.image_urls:
+            yield Candidate(url, self.name, item.full_name)
+
+
+# Flight-sim shops whose storefront offers a public product search.
+SHOPS = ("eu.virpil-controls.com", "flightsimwebshop.com", "www.flightvelocity.com",
+         "www.advancedsimracing.com", "simracewebshop.com", "simufy.com", "mozaracing.com")
+_ACCESSORY = ("bundle", "spring", "adapter", "cable", "mount", "extension", "plate", "detent",
+              "knob", "sticker", "cover", "kit", "stand", "holder", "bracket", "upgrade", "damper")
+
+
+class ShopProvider(ImageProvider):
+    name = "shop search"
+
+    def search(self, item, session):
+        wanted = item.search or item.full_name
+        for shop in SHOPS:
+            try:
+                response = session.get(
+                    f"https://{shop}/search/suggest.json", headers=HEADERS, timeout=15,
+                    params={"q": wanted, "resources[type]": "product", "resources[limit]": 6})
+                response.raise_for_status()
+                products = response.json()["resources"]["results"]["products"]
+            except (requests.RequestException, ValueError, KeyError, TypeError):
+                continue                        # one shop failing must not end the search
+            for product in products:
+                title = str(product.get("title", ""))
+                url = product.get("image")
+                if not url or any(w in title.lower() and w not in wanted.lower()
+                                  for w in _ACCESSORY):
+                    continue
+                yield Candidate(urljoin(f"https://{shop}/", url), self.name, title)
+
+
 class ProductPageProvider(ImageProvider):
     name = "manufacturer page"
     trusted = True
@@ -168,7 +208,8 @@ class WikimediaProvider(ImageProvider):
                 yield Candidate(url, self.name, page.get("title", ""))
 
 
-PROVIDERS: list[ImageProvider] = [ProductPageProvider(), BingProvider(), WikimediaProvider()]
+PROVIDERS: list[ImageProvider] = [ReviewedPhotoProvider(), ProductPageProvider(),
+                                  ShopProvider(), BingProvider(), WikimediaProvider()]
 
 
 def relevance(item: Item, candidate: Candidate) -> int:
@@ -236,8 +277,9 @@ class ImageStore:
         """Download up to ``wanted`` candidates and pre-select the best one."""
         session = requests.Session()
         found: list[tuple[float, Path]] = []
+        reviewed = False
         for provider in providers if providers is not None else PROVIDERS:
-            if len(found) >= wanted:
+            if len(found) >= wanted or reviewed:
                 break
             try:
                 candidates = list(provider.search(item, session))
@@ -257,6 +299,7 @@ class ImageStore:
                     continue
                 found.append((score(path, candidate.url) + relevance(item, candidate) * 3, path))
                 log(f"  {item.full_name}: image from {urlparse(candidate.url).hostname}")
+                reviewed = reviewed or isinstance(provider, ReviewedPhotoProvider)
         found.sort(key=lambda pair: -pair[0])
         entry = self.config["images"].get(item_id)
         if found and entry is not None and "selected" not in entry:

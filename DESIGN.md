@@ -56,7 +56,7 @@ In the output folder: `<kneeboard folder>\DCSKB_*.png`, `GripAssignments.txt`, a
 
 ```
 +--------------------------------------------------------------+
-| [logo] DCS KNEEBOARD GENERATOR                  [Light/Dark] |
+| [logo] DCS-BINDINGS                             [Light/Dark] |
 +----------------+---------------------------------------------+
 | 1 Welcome      | Page title                                  |
 | 2 Detection    | Plain-language explanation                  |
@@ -87,7 +87,7 @@ In the output folder: `<kneeboard folder>\DCSKB_*.png`, `GripAssignments.txt`, a
 
 ## 4. Application flow
 
-`detect -> scan -> identify -> select modules -> owned grips -> grips -> images/callouts -> generate -> install`
+`detect -> scan -> identify -> setup -> select modules -> owned grips -> grips -> images/callouts -> generate -> install`
 
 Moving forward checks each earlier page's `ready()`. Changing anything that affects page content
 discards the generated set. Long work runs in a `Task` on the Qt thread pool; navigation is locked
@@ -123,8 +123,10 @@ entry, and the step can be retried.
 - Default camera ("View") assignments are omitted; user-made ones are kept.
 - Security: user files are parsed as data and never executed. Default profiles from the install run
   in Lua 5.1 with no `io`, `os`, `require` or Python access, and can only read inside the install.
-- Connected devices come from `dcs.log`. A disconnected GUID is unticked when a connected device
-  has the same name, and is dropped from a module if it has no user button bindings there.
+- Connected devices come from DirectInput enumeration (same instance GUIDs DCS uses), falling back
+  to `dcs.log`. Per device name, unattached GUIDs are old entries when another is attached; if none
+  is, all but the most recently used. Old entries are unticked and hidden. A disconnected GUID
+  without user button bindings is dropped from a module.
 - Modules not installed any more still list the user's diffs.
 
 ## 7. Image acquisition
@@ -155,6 +157,11 @@ copy each). `plan()` marks files new, identical or conflicting; conflicts defaul
 `execute()` re-checks each target, writes via a temporary file and collects failures. Outdated pages
 are deleted only on request and only if unchanged since the app installed them.
 `GripAssignments.txt` is also copied to the Kneeboard root.
+
+`core/cleanup.py` is the only code that changes DCS input files, and only on request: it moves files
+of unattached IDs to `DCS-Bindings-Backups\<time>` with a record written before each move,
+optionally copies to the single attached twin first (never overwriting), refuses while DCS runs,
+and restores without replacing newer files.
 
 ## 10. Extending
 

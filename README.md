@@ -1,16 +1,16 @@
-# DCS Kneeboard Generator
+# DCS-Bindings
 
 Windows desktop app that turns your DCS World controller bindings into kneeboard pages, one set per
 aircraft, and optionally installs them into `Saved Games\DCS\Kneeboard`.
 
 ## Single .exe
 
-`dist\DCSKneeboardGenerator.exe` runs on its own, without Python. Copy it anywhere; settings stay
+`dist\DCS-Bindings.exe` runs on its own, without Python. Copy it anywhere; settings stay
 in `%APPDATA%\DCSKneeboardGenerator`. The first seconds of each start are spent unpacking. The file
 is not code-signed, so Windows SmartScreen or antivirus may warn on another PC.
 
 Rebuild after code changes with `build.ps1`. To check a build without touching DCS or your
-settings: `DCSKneeboardGenerator.exe --selftest report.txt`.
+settings: `DCS-Bindings.exe --selftest report.txt`.
 
 ## Start from source
 
@@ -22,12 +22,32 @@ Double-click `run.bat`. On a new machine it creates `.venv` and installs `requir
 1. **Welcome** - optionally choose a header logo.
 2. **DCS Detection** - press *Read bindings*.
 3. **Hardware Detection** - confirm each controller; pick a match for unrecognised ones.
-4. **Module Review** - tick aircraft and choose *Generate only* or *Generate and install*.
-5. **Your Grips** - tick the grips you own.
-6. **Grip Selection** - say which grip is on each stick and collective base, per aircraft.
-7. **Image Review** - search or upload pictures; *Callouts & names* places labels on a photo.
-8. **Kneeboard Generation** - generate and preview. Output goes to `Documents\DCS Kneeboards`.
-9. **Installation** - review conflicts (Skip, Replace, Rename), then *Install*.
+   *Connected* is what Windows reports now. Bindings left under an earlier ID of a controller are
+   hidden as old entries (tick *Show old entries* to see them).
+4. **Your Setup** - say whether you have a collective.
+5. **Module Review** - tick aircraft and choose *Generate only* or *Generate and install*.
+   Helicopters start on *Collective* (if you have one), everything else on *Throttle*; change
+   any row, including *Throttle + collective*.
+6. **Your Grips** - tick the grips you own.
+7. **Grip Selection** - say which grip is on each stick and collective base, per aircraft.
+8. **Image Review** - search or upload pictures; *Callouts & names* places labels on a photo.
+9. **Kneeboard Generation** - generate and preview. Output goes to `Documents\DCS Kneeboards`,
+   and *DCS-Bindings - Grips per module.pdf* is saved to your desktop.
+10. **Installation** - tick the aircraft and the pages of each that go into DCS (remembered),
+    review conflicts (Skip, Replace, Rename), then *Install*.
+
+## Cleaning up old controllers
+
+**Hardware Detection > Clean up old controllers** lists controller IDs that are not plugged in but
+still have binding files. Old IDs are pre-ticked; merely unplugged devices are not. Files are moved
+to `Saved Games\DCS\DCS-Bindings-Backups`, never deleted, and **Restore this cleanup** puts them
+back. Where the plugged-in controller of the same name has no file for an aircraft, the old one can
+be copied to it first. DCS must be closed.
+
+## What is remembered
+
+Every choice is saved as you make it. At the next start the app reads your bindings again and
+returns to the step you were on, with the same window size.
 
 ## Page layouts
 
@@ -71,10 +91,10 @@ one binding in DCS to appear as a device.
   the controls and place callouts in *Callouts & names*. Button numbers depend on base *and* grip,
   so the app does not guess them.
 - The built-in diagrams are schematic: positions are indicative, not a scale drawing.
-- **Online image search is best effort.** Some manufacturer sites (Thrustmaster) refuse automated
-  requests, Wikimedia rate-limits, and image search results for scripts are often unrelated and get
-  filtered out. *Open web search* plus *Upload images* always works. Check downloaded pictures
-  before generating: a site can offer a generic banner as its product photo.
+- **Online pictures:** many controllers have a photo link checked by eye in `hardware.json`; the
+  rest are searched in flight-sim shops, then image search, and are unchecked. Some sites refuse
+  automated requests. *Open web search* plus *Upload images* always works. Photos belong to their
+  makers and are cached on your PC only.
 - Matching patterns for hardware other than what DCS names clearly are untested; fix a wrong match
   on the Hardware Detection step.
 - DCS.openbeta detection and multiple installations are covered by code, not tested on a real

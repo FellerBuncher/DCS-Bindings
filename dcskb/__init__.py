@@ -1,4 +1,4 @@
-"""DCS Kneeboard Generator."""
+"""DCS-Bindings."""
 
 __version__ = "1.0.0"
-APP_NAME = "DCS Kneeboard Generator"
+APP_NAME = "DCS-Bindings"

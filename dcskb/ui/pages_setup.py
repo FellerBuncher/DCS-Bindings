@@ -5,12 +5,14 @@ from pathlib import Path
 
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel, QInputDialog,
-                               QLineEdit, QMessageBox, QTreeWidgetItem)
+                               QLineEdit, QMessageBox, QRadioButton, QTreeWidgetItem)
 
 from ..core import detect
 from ..core.boxshare import EXTENSION
 from ..core.naming import key_label, key_sort
+from ..core.service import LEFT_HAND
 from .box_editor import ButtonBoxEditor
+from .cleanup_dialog import CleanupDialog
 from .common import Page, button, fix_column, hint, tree
 
 
@@ -130,7 +132,7 @@ class DetectionPage(Page):
         self.service.config.save()
         self.refresh()
 
-    def scan(self):
+    def scan(self, then=None):
         inst = self.choice.currentData()
         if not inst:
             return
@@ -140,7 +142,14 @@ class DetectionPage(Page):
         self.window.run_task(
             "Reading DCS bindings",
             lambda log, progress: self.service.run_scan(inst, log, progress),
-            lambda _: self._show())
+            lambda _: self._scanned(then))
+
+    def _scanned(self, then):
+        self._show()
+        self.service.config["remember_session"] = True
+        self.service.config.save()
+        if then:
+            then()
 
     def _show(self):
         self.result.clear()
@@ -176,6 +185,16 @@ class HardwarePage(Page):
         row.addWidget(button("Import…", self._import_box))
         row.addStretch()
         self.body.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(button("Check connections again", self._recheck))
+        self.show_old = QCheckBox("Show old entries")
+        self.show_old.setToolTip("Binding files left behind under an earlier ID of a controller.")
+        self.show_old.setChecked(self.service.config["show_old_entries"])
+        self.show_old.toggled.connect(self._show_old_toggled)
+        row.addWidget(self.show_old)
+        row.addWidget(button("Clean up old controllers…", self._clean_up))
+        row.addStretch()
+        self.body.addLayout(row)
         self.table = tree(["Use", "Device name in DCS", "Connected", "Recognised as", "Label"], 1)
         fix_column(self.table, 3, 290)
         fix_column(self.table, 4, 130)
@@ -187,8 +206,17 @@ class HardwarePage(Page):
         self.table.blockSignals(True)
         self.table.clear()
         unknown = 0
+        old = sum(d.stale for d in scan.devices.values())
+        self.show_old.setText(f"Show old entries ({old})")
+        self.show_old.setVisible(old > 0)
         for device in sorted(scan.devices.values(), key=lambda d: (d.connected is False, d.name)):
+            # An old entry the player ticked stays visible, so it can be unticked again.
+            if device.stale and not self.show_old.isChecked() \
+                    and not self.service.is_included(device):
+                continue
             connected = {True: "yes", False: "no", None: "unknown"}[device.connected]
+            if device.stale:
+                connected = "old entry"
             item = QTreeWidgetItem(self.table, ["", f"{' '.join(device.name.split())}  [{device.short_guid}]",
                                                 connected])
             item.setData(0, Qt.UserRole, device)
@@ -210,9 +238,38 @@ class HardwarePage(Page):
             label.editingFinished.connect(lambda w=label, d=device: self._rename(d, w.text()))
             self.table.setItemWidget(item, 4, label)
         self.table.blockSignals(False)
-        self.notice.setText(
-            f"{unknown} controller(s) could not be identified automatically. Please select the "
-            f"matching hardware or provide images later." if unknown else "")
+        notes = []
+        if unknown:
+            notes.append(f"{unknown} controller(s) could not be identified automatically. Please "
+                         f"select the matching hardware or provide images later.")
+        for device, aircraft in self.service.stranded_bindings():
+            names = ", ".join(aircraft[:5]) + ("…" if len(aircraft) > 5 else "")
+            notes.append(f"{' '.join(device.name.split())}: bindings for {names} are stored under "
+                         f"an old ID [{device.short_guid}], so DCS is probably not using them. "
+                         f"Check that aircraft's controls in DCS.")
+        self.notice.setText("\n".join(notes))
+
+    def _clean_up(self):
+        dialog = CleanupDialog(self, self.window)
+        dialog.exec()
+        if dialog.changed:                  # binding files moved: read them again
+            self.window.invalidate()
+            installation = self.service.current_installation()
+            self.window.run_task(
+                "Reading DCS bindings again",
+                lambda log, progress: self.service.run_scan(installation, log, progress),
+                lambda _: self.enter())
+
+    def _show_old_toggled(self, on):
+        self.service.config["show_old_entries"] = on
+        self.service.config.save()
+        self.enter()
+
+    def _recheck(self):
+        self.service.refresh_connections()
+        self.window.invalidate()
+        self.enter()
+        self.window.status("Connections checked.")
 
     # -- custom button boxes -----------------------------------------------------
     def _device(self):
@@ -327,20 +384,62 @@ class HardwarePage(Page):
         self.window.invalidate()
 
 
+class SetupPage(Page):
+    title = "Your Setup"
+    explanation = ("Do you have a collective? The answer sets the starting choice for every "
+                   "aircraft on the next step: helicopters use the collective, everything else "
+                   "the throttle.")
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.yes = QRadioButton("I have a collective")
+        self.no = QRadioButton("I have no collective")
+        self.body.addWidget(self.yes)
+        self.body.addWidget(self.no)
+        self.found = hint("")
+        self.body.addWidget(self.found)
+        self.body.addStretch()
+        self.yes.clicked.connect(lambda _=False: self._answer(True))
+        self.no.clicked.connect(lambda _=False: self._answer(False))
+
+    def enter(self):
+        has = self.service.has_collective()
+        (self.yes if has else self.no).setChecked(True)
+        detected = self.service.detected_collective()
+        text = "A collective was found in your devices." if detected else \
+            "No collective was found in your devices."
+        if self.service.config["has_collective"] is None:
+            text += " The answer above is preselected from that; change it if it is wrong."
+        self.found.setText(text)
+
+    def _answer(self, answer):
+        self.service.set_has_collective(answer)
+        self.window.invalidate()
+        self.enter()
+
+    def ready(self):
+        if self.service.config["has_collective"] is None:       # passing the page confirms it
+            self.service.set_has_collective(self.service.has_collective())
+        return ""
+
+
 class ModulePage(Page):
     title = "Module Review"
-    explanation = ("Tick the aircraft to generate. Choose 'Generate and install' to copy their pages "
-                   "into DCS later. Select a module to inspect the bindings that were read.")
+    explanation = ("Tick the aircraft to generate and say whether each is flown with a throttle, "
+                   "a collective or both: only those get pages. Choose 'Generate and install' to copy "
+                   "pages into DCS later. Select a module to inspect its bindings.")
 
     def __init__(self, window):
         super().__init__(window)
         row = QHBoxLayout()
         row.addWidget(button("Select all", lambda: self._all(True)))
         row.addWidget(button("Select none", lambda: self._all(False)))
+        row.addWidget(button("Reset throttle / collective to defaults", self._reset))
         row.addStretch()
         self.body.addLayout(row)
-        self.modules = tree(["Module", "Bindings", "After generating"])
-        fix_column(self.modules, 2, 200)
+        self.modules = tree(["Module", "Bindings", "Throttle / collective", "After generating"])
+        fix_column(self.modules, 2, 210)
+        fix_column(self.modules, 3, 200)
         self.modules.itemChanged.connect(self._toggled)
         self.modules.currentItemChanged.connect(lambda item, _: self._details(item))
         self.body.addWidget(self.modules, 3)
@@ -355,13 +454,21 @@ class ModulePage(Page):
             item = QTreeWidgetItem(self.modules, [module.name, str(module.count())])
             item.setData(0, Qt.UserRole, module)
             item.setCheckState(0, Qt.Checked if state["selected"] else Qt.Unchecked)
+            hand = QComboBox()
+            for value, text in LEFT_HAND.items():
+                if value == "throttle" or self.service.has_collective():
+                    hand.addItem(text, value)
+            hand.setCurrentIndex(hand.findData(self.service.left_hand(module)))
+            hand.currentIndexChanged.connect(
+                lambda _, c=hand, m=module: self._set_hand(m, c.currentData()))
+            self.modules.setItemWidget(item, 2, hand)
             combo = QComboBox()
             combo.addItem("Generate only", False)
             combo.addItem("Generate and install", True)
             combo.setCurrentIndex(1 if state["install"] else 0)
             combo.currentIndexChanged.connect(
                 lambda _, c=combo, m=module: self.window.set_module_state(m, install=c.currentData()))
-            self.modules.setItemWidget(item, 2, combo)
+            self.modules.setItemWidget(item, 3, combo)
         self.modules.blockSignals(False)
         self.bindings.clear()
 
@@ -369,6 +476,17 @@ class ModulePage(Page):
         if column == 0:
             self.window.set_module_state(item.data(0, Qt.UserRole),
                                          selected=item.checkState(0) == Qt.Checked)
+
+    def _set_hand(self, module, value):
+        self.service.set_left_hand(module, value)
+        self.window.invalidate()
+        self._details(self.modules.currentItem())
+
+    def _reset(self):
+        self.service.reset_left_hands()
+        self.window.invalidate()
+        self.enter()
+        self.window.status("Helicopters use the collective (if you have one), others the throttle.")
 
     def _all(self, selected):
         for index in range(self.modules.topLevelItemCount()):

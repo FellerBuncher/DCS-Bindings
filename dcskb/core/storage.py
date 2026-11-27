@@ -8,6 +8,8 @@ import shutil
 import time
 from pathlib import Path
 
+from .detect import desktop_dir
+
 SCHEMA = 1
 
 DEFAULTS: dict = {
@@ -17,6 +19,7 @@ DEFAULTS: dict = {
     "saved_games": "",           # chosen DCS Saved Games folder
     "install_dir": "",           # chosen DCS program folder
     "output_dir": "",
+    "reminder_dir": "",          # empty = the desktop
     "include_defaults": True,
     "online_search": True,
     "page_style": "day",
@@ -25,6 +28,13 @@ DEFAULTS: dict = {
     "excluded_devices": [],      # device keys the user unticked
     "included_devices": [],      # device keys the user force-ticked
     "custom_names": {},          # device key -> label
+    "has_collective": None,      # None = not answered yet (use what is detected)
+    "left_hand": {},             # module folder -> "throttle"/"collective"/"both" if chosen
+    "remember_session": False,   # set after a successful scan: reread at next start
+    "last_step": 0,
+    "window": {},                # width, height, maximized
+    "show_old_entries": False,
+    "skipped_pages": {},         # module folder -> page keys the player does not install
     "owned_grips": [],           # grip ids the player has; empty = offer all
     "grips": {},                 # module folder -> device key -> grip id
     "images": {},                # item id -> {"files": [...], "selected": path}
@@ -77,7 +87,8 @@ class Config:
             return
         for key, value in loaded.items():
             # Ignore values whose type no longer matches (hand edits).
-            if key not in DEFAULTS or isinstance(value, type(DEFAULTS[key])):
+            if key not in DEFAULTS or DEFAULTS[key] is None \
+                    or isinstance(value, type(DEFAULTS[key])):
                 self.data[key] = value
 
     def save(self) -> None:
@@ -91,6 +102,10 @@ class Config:
 
     def __setitem__(self, key: str, value) -> None:
         self.data[key] = value
+
+    @property
+    def reminder_dir(self) -> Path:
+        return Path(self.data["reminder_dir"]) if self.data["reminder_dir"] else desktop_dir()
 
     @property
     def output_dir(self) -> Path:

@@ -8,13 +8,13 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
-from . import boxshare, detect, gripmap, installer, schematics
+from . import boxshare, detect, gripmap, installer, reminder, schematics
 from .hardware import NO_GRIP, HardwareDatabase, Item
 from .images import ImageStore, quality
 from .models import DcsInstallation, Device, Module, ScanResult
-from .modules import extra_kneeboard_ids
+from .modules import extra_kneeboard_ids, is_helicopter
 from .naming import key_label
-from .parser import Scanner
+from .parser import Scanner, mark_connections
 from .render import PageSet, Row, render_pages
 from .storage import Config
 
@@ -23,6 +23,8 @@ Progress = Callable[[int, int], None]
 
 KIND_ORDER = ["stick", "throttle", "collective", "pedals", "mfd", "ufc", "button_box", "other"]
 MANIFEST = "generated.json"
+# What the left hand flies with in an aircraft.
+LEFT_HAND = {"both": "Throttle + collective", "throttle": "Throttle", "collective": "Collective"}
 GRIP_FILE = "GripAssignments.txt"
 
 
@@ -46,6 +48,7 @@ class GeneratedModule:
     module: Module
     files: list[Path] = field(default_factory=list)
     labels: list[str] = field(default_factory=list)      # one per file
+    keys: list[str] = field(default_factory=list)        # stable page identity, one per file
 
 
 def slug(text: str) -> str:
@@ -107,7 +110,8 @@ class KneeboardService:
             return custom
         component = self.component_for(device)
         label = component.full_name if component else " ".join(device.name.split())
-        twins = [d for d in (self.scan.devices.values() if self.scan else []) if d.name == device.name]
+        twins = [d for d in (self.scan.devices.values() if self.scan else [])
+                 if d.name == device.name and not d.stale]
         return f"{label} [{device.short_guid}]" if len(twins) > 1 else label
 
     def is_included(self, device: Device) -> bool:
@@ -115,10 +119,35 @@ class KneeboardService:
             return False
         if device.key in self.config["included_devices"]:
             return True
-        # Hide stale GUIDs left behind when Windows re-enumerated a device.
-        if device.connected is False and self.scan:
-            return not any(d.name == device.name and d.connected for d in self.scan.devices.values())
-        return True
+        return not device.stale     # old IDs are left out unless ticked
+
+    def refresh_connections(self) -> None:
+        """Look again at what is plugged in, without re-reading the bindings."""
+        if self.scan:
+            mark_connections(self.scan.devices,
+                             detect.connected_devices(self.scan.installation))
+
+    def stranded_bindings(self) -> list[tuple[Device, list[str]]]:
+        """Attached controllers whose bindings for some aircraft exist only under an old ID.
+
+        DCS does not apply those. Returns (old device, aircraft names).
+        """
+        if not self.scan:
+            return []
+        result = []
+        for old in (d for d in self.scan.devices.values() if d.stale):
+            current = [d.key for d in self.scan.devices.values()
+                       if d.name == old.name and d.connected]
+            if not current:
+                continue
+            aircraft = [
+                m.name for m in self.scan.modules
+                if any(b.source == "user" and not b.is_axis for b in m.bindings.get(old.key, []))
+                and not any(b.source == "user" and not b.is_axis
+                            for key in current for b in m.bindings.get(key, []))]
+            if aircraft:
+                result.append((old, aircraft))
+        return result
 
     def set_included(self, device: Device, included: bool) -> None:
         for name, wanted in (("included_devices", included), ("excluded_devices", not included)):
@@ -126,9 +155,50 @@ class KneeboardService:
             self.config[name] = values + [device.key] if wanted else values
         self.config.save()
 
+    # -- throttle and/or collective per aircraft ----------------------------------
+    def detected_collective(self) -> bool:
+        devices = self.scan.devices.values() if self.scan else []
+        return any(not d.stale and (c := self.component_for(d)) is not None
+                   and c.kind == "collective" for d in devices)
+
+    def has_collective(self) -> bool:
+        """The player's answer; until given, whether one was found."""
+        answer = self.config["has_collective"]
+        return self.detected_collective() if answer is None else bool(answer)
+
+    def set_has_collective(self, answer: bool) -> None:
+        self.config["has_collective"] = bool(answer)
+        self.config.save()
+
+    def default_left_hand(self, module: Module) -> str:
+        return "collective" if is_helicopter(module.folder) and self.has_collective() \
+            else "throttle"
+
+    def left_hand(self, module: Module) -> str:
+        if not self.has_collective():
+            return "throttle"               # earlier choices are kept for if that changes
+        value = self.config["left_hand"].get(module.folder)
+        return value if value in LEFT_HAND else self.default_left_hand(module)
+
+    def set_left_hand(self, module: Module, value: str) -> None:
+        self.config["left_hand"][module.folder] = value
+        self.config.save()
+
+    def reset_left_hands(self) -> None:
+        self.config["left_hand"] = {}
+        self.config.save()
+
+    def _in_use(self, module: Module, device: Device) -> bool:
+        hand = self.left_hand(module)
+        component = self.component_for(device)
+        kind = component.kind if component else ""
+        if kind == "collective" and not self.has_collective():
+            return False
+        return hand == "both" or kind not in ("throttle", "collective") or kind == hand
+
     def included_devices(self, module: Module) -> list[Device]:
         devices = [self.scan.devices[k] for k in module.bindings]
-        devices = [d for d in devices if self.is_included(d)]
+        devices = [d for d in devices if self.is_included(d) and self._in_use(module, d)]
 
         def order(device):
             component = self.component_for(device)
@@ -338,18 +408,52 @@ class KneeboardService:
                         self.grip_id(module, device)
         self.config.save()
 
-    def grip_assignment_text(self, modules: list[Module]) -> str:
-        blocks = []
+    def grip_assignments(self, modules: list[Module]) -> list[tuple[str, str, str]]:
+        """(module, stick grip, collective grip) per module."""
+        rows = []
         for module in modules:
             names: dict[str, list[str]] = {"stick": [], "collective": []}
             for device in self.included_devices(module):
                 grip = self.hardware.grips.get(self.grip_id(module, device))
                 if grip and grip.slot in names and grip.name not in names[grip.slot]:
                     names[grip.slot].append(grip.name)
-            blocks.append(f"{module.name}\n"
-                          f"Stick Grip: {', '.join(names['stick']) or 'None'}\n"
-                          f"Collective Grip: {', '.join(names['collective']) or 'None'}\n")
-        return "\n".join(blocks)
+            # A base left out of the pages (e.g. unplugged) still has its chosen grip.
+            stored = self.config["grips"].get(module.folder, {})
+            for slot, found in names.items():
+                if slot == "collective" and (self.left_hand(module) == "throttle"
+                                             or not self.has_collective()):
+                    continue
+                if not found:
+                    found.extend(dict.fromkeys(
+                        grip.name for key, grip_id in stored.items() if key in module.bindings
+                        and (grip := self.hardware.grips.get(grip_id)) and grip.slot == slot))
+            rows.append((module.name, ", ".join(names["stick"]) or "None",
+                         ", ".join(names["collective"]) or "None"))
+        return rows
+
+    def grip_assignment_text(self, modules: list[Module]) -> str:
+        return "\n".join(f"{name}\nStick Grip: {stick}\nCollective Grip: {collective}\n"
+                         for name, stick, collective in self.grip_assignments(modules))
+
+    def write_grip_reminder(self, modules: list[Module]) -> Path:
+        """PDF for the desktop: these modules plus every one with a stored grip choice."""
+        chosen = {m.folder for m in modules} | set(self.config["grips"]) \
+            | set(self.config["left_hand"])
+        known = self.scan.modules if self.scan else modules
+        listed = sorted((m for m in known if m.folder in chosen), key=lambda m: m.name.lower())
+        sections = []
+        for title, group in self.by_aircraft_type(listed):
+            rows = [(name, LEFT_HAND[self.left_hand(module)], stick, collective)
+                    for module, (name, stick, collective)
+                    in zip(group, self.grip_assignments(group))]
+            sections.append((title, rows))
+        return reminder.write(sections, self.config.reminder_dir,
+                              self.config.home / "reminder.json")
+
+    @staticmethod
+    def by_aircraft_type(modules: list[Module]) -> list[tuple[str, list[Module]]]:
+        return [("Planes", [m for m in modules if not is_helicopter(m.folder)]),
+                ("Helicopters", [m for m in modules if is_helicopter(m.folder)])]
 
     # -- presentation ------------------------------------------------------------
     def profile(self, module: Module, device: Device) -> Profile:
@@ -500,6 +604,7 @@ class KneeboardService:
                     old.unlink(missing_ok=True)
             result = GeneratedModule(module)
             seen = set()
+            names = [self.device_label(d) for d in devices]
             for device in devices:
                 progress(done, total)
                 done += 1
@@ -519,7 +624,12 @@ class KneeboardService:
                             path = installer.free_name(path)
                         page.save(path, "PNG", optimize=True)
                         result.files.append(path)
-                        result.labels.append(f"{spec.hardware}  ({number}/{len(pages)})")
+                        # Tell controllers of the same model apart by their DCS name.
+                        # (first, so that it stays visible in a narrow list)
+                        which = f"{' '.join(device.name.split())} · " \
+                            if names.count(spec.hardware) > 1 else ""
+                        result.labels.append(f"{number}/{len(pages)}  {which}{spec.hardware}")
+                        result.keys.append(f"{device.key}|{number}")
                     log(f"{module.name}: {spec.hardware} - {len(pages)} page(s)")
                 except Exception as exc:  # one bad device must not stop the batch
                     log(f"ERROR {module.name} / {device.name}: {exc}")
@@ -527,6 +637,10 @@ class KneeboardService:
             results.append(result)
         manifest_path.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
         (root / GRIP_FILE).write_text(self.grip_assignment_text(modules), encoding="utf-8")
+        try:
+            log(f"Grip reminder: {self.write_grip_reminder(modules)}")
+        except OSError as exc:       # e.g. the PDF is open in a viewer
+            log(f"ERROR the grip reminder PDF could not be saved (is it open?): {exc}")
         log(f"Saved to {root}")
         progress(total, total)
         return results
@@ -536,14 +650,53 @@ class KneeboardService:
     def install_manifest(self) -> Path:
         return self.config.home / "installed.json"
 
+    # -- which pages the player wants in DCS -------------------------------------
+    def page_selected(self, result: GeneratedModule, index: int) -> bool:
+        return result.keys[index] not in self.config["skipped_pages"].get(result.module.folder, [])
+
+    def set_page_selected(self, result: GeneratedModule, index: int, selected: bool) -> None:
+        # Only exclusions are stored, so newly produced pages are included.
+        skipped = self.config["skipped_pages"]
+        keys = [k for k in skipped.get(result.module.folder, []) if k != result.keys[index]]
+        if not selected:
+            keys.append(result.keys[index])
+        if keys:
+            skipped[result.module.folder] = keys
+        else:
+            skipped.pop(result.module.folder, None)
+        self.config.save()
+
+    def _kneeboard_folders(self, module: Module) -> list[Path]:
+        root = self.current_installation().kneeboard_dir
+        return [root / i for i in (module.kneeboard_id, *extra_kneeboard_ids(module.folder))]
+
+    def outdated_pages(self, generated: list[GeneratedModule],
+                       items: list[installer.InstallItem]) -> list[Path]:
+        """Pages of these aircraft installed earlier that are not wanted now.
+
+        Only aircraft set to install are considered, and only their own files:
+        several modules can share one kneeboard folder.
+        """
+        current = {i.target for i in items}
+        result = []
+        for entry in generated:
+            if not self.config["modules"].get(entry.module.folder, {}).get("install"):
+                continue
+            own = re.compile(rf"DCSKB_{re.escape(slug(entry.module.name))}_\d\d_")
+            found = installer.stale_files(self.install_manifest,
+                                          set(self._kneeboard_folders(entry.module)), current)
+            result += [p for p in found if own.match(p.name)]
+        return result
+
     def install_plan(self, generated: list[GeneratedModule]) -> list[installer.InstallItem]:
         installation = self.current_installation()
         copies: dict[Path, Path] = {}
         for result in generated:
-            ids = [result.module.kneeboard_id, *extra_kneeboard_ids(result.module.folder)]
-            for kneeboard_id in ids:
-                for source in result.files:
-                    copies[installation.kneeboard_dir / kneeboard_id / source.name] = source
+            wanted = [source for index, source in enumerate(result.files)
+                      if not result.keys or self.page_selected(result, index)]
+            for folder in self._kneeboard_folders(result.module):
+                for source in wanted:
+                    copies[folder / source.name] = source
         grip_file = self.config.output_dir / GRIP_FILE
         if copies and grip_file.is_file():
             copies[installation.kneeboard_dir / GRIP_FILE] = grip_file

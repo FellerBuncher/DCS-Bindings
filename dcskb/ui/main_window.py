@@ -7,7 +7,7 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QThreadPool, Qt
+from PySide6.QtCore import QThreadPool, QTimer, Qt
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QListWidget,
                                QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar,
@@ -16,12 +16,13 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, Q
 from .. import APP_NAME, __version__
 from ..core.service import KneeboardService
 from .common import Task, button
-from .pages_output import GeneratePage, GripPage, ImagePage, InstallPage, OwnedGripsPage
-from .pages_setup import DetectionPage, HardwarePage, ModulePage, WelcomePage
+from .install_page import InstallPage
+from .pages_output import GeneratePage, GripPage, ImagePage, OwnedGripsPage
+from .pages_setup import DetectionPage, HardwarePage, ModulePage, SetupPage, WelcomePage
 from .theme import stylesheet
 
 DATA = Path(__file__).resolve().parent.parent / "data"
-PAGES = [WelcomePage, DetectionPage, HardwarePage, ModulePage, OwnedGripsPage, GripPage, ImagePage,
+PAGES = [WelcomePage, DetectionPage, HardwarePage, SetupPage, ModulePage, OwnedGripsPage, GripPage, ImagePage,
          GeneratePage, InstallPage]
 
 
@@ -35,7 +36,13 @@ class MainWindow(QMainWindow):
         self.index = 0
         self.setWindowTitle(f"{APP_NAME} {__version__}")
         self.setWindowIcon(QIcon(str(DATA / "app.ico")))
-        self.resize(1180, 820)
+        remembered = self.service.config["window"]
+        try:
+            self.resize(max(900, int(remembered.get("width", 1180))),
+                        max(640, int(remembered.get("height", 820))))
+        except (TypeError, ValueError):
+            self.resize(1180, 820)
+        self._maximize = bool(remembered.get("maximized"))
 
         root = QWidget()
         outer = QVBoxLayout(root)
@@ -63,7 +70,31 @@ class MainWindow(QMainWindow):
 
         self.apply_theme()
         self.set_logo(self.service.config["logo"], save=False)
+        self._restoring = self.service.config["remember_session"]
+        resume_at = self.service.config["last_step"]
         self.steps.setCurrentRow(0)
+        if self._restoring:
+            QTimer.singleShot(0, lambda: self.resume(resume_at))
+
+    def resume(self, step: int):
+        """Read the bindings again and return to where the player was."""
+        detection = self.pages[1]
+
+        def arrive():
+            self._restoring = False
+            if step > 0:
+                self.go_to(min(step, len(self.pages) - 1))
+
+        try:
+            detection.enter()
+            if self.service.current_installation() is None:
+                self._restoring = False
+                return
+            detection.scan(then=arrive)
+        except Exception as exc:
+            self._restoring = False
+            self.log(traceback.format_exc())
+            self.status(f"Your last session could not be reopened: {exc}")
 
     # -- layout --------------------------------------------------------------
     def _header(self) -> QWidget:
@@ -73,7 +104,7 @@ class MainWindow(QMainWindow):
         row.setContentsMargins(16, 8, 16, 8)
         self.logo = QLabel()
         row.addWidget(self.logo)
-        title = QLabel("DCS KNEEBOARD GENERATOR")
+        title = QLabel("DCS-BINDINGS")
         title.setObjectName("appTitle")
         row.addWidget(title)
         row.addStretch()
@@ -136,6 +167,8 @@ class MainWindow(QMainWindow):
         self.steps.setCurrentRow(row)
         self.steps.blockSignals(False)
         self.stack.setCurrentIndex(row)
+        if not self._restoring:             # do not overwrite the step we are returning to
+            self.service.config["last_step"] = row
         self.back_button.setEnabled(row > 0 and not self.busy)
         self.next_button.setEnabled(row < len(self.pages) - 1 and not self.busy)
         try:
@@ -262,6 +295,10 @@ class MainWindow(QMainWindow):
             self.status("Please wait for the current operation to finish before closing.")
             event.ignore()
             return
+        self.service.config["window"] = {
+            "width": self.normalGeometry().width() or self.width(),
+            "height": self.normalGeometry().height() or self.height(),
+            "maximized": self.isMaximized()}
         try:
             self.service.config.save()
         except OSError as exc:
@@ -271,7 +308,7 @@ class MainWindow(QMainWindow):
 
 def run() -> int:
     if sys.platform == "win32":     # own taskbar icon when started through Python
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("DCSKneeboardGenerator")
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("DCS-Bindings")
     app = QApplication.instance() or QApplication(sys.argv)
     app.setStyle("Fusion")
     app.setWindowIcon(QIcon(str(DATA / "app.ico")))
@@ -282,5 +319,5 @@ def run() -> int:
         window.status(f"Unexpected error: {value}. The application is still running; see the log.")
 
     sys.excepthook = excepthook
-    window.show()
+    window.showMaximized() if window._maximize else window.show()
     return app.exec()

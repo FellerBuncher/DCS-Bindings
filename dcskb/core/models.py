@@ -35,7 +35,9 @@ class Device:
     key: str                        # full DCS name including GUID
     name: str                       # name without GUID
     guid: str = ""
-    connected: bool | None = None   # None = unknown (no dcs.log)
+    connected: bool | None = None   # None = unknown
+    last_used: float = 0.0          # newest binding file
+    stale: bool = False             # old ID left behind by the same controller
 
     @property
     def short_guid(self) -> str:
