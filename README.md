@@ -72,17 +72,20 @@ Warthog grip on the MOZA AB9 (trim hat sent as buttons 28-31, as seen in real bi
 Cockpit can change this). No numbering is built in for the Virpil Rotor TCS collective, and
 a base's own extra buttons are not carried between grips.
 
-## Your own button boxes
+## Your own button boxes: DCS-ButtonBox
 
-On **Hardware Detection** press *New button box*: name it, pick the DCS device it appears as, set
-the number of buttons (plus hat and axes), name the controls, and arrange them on a drawn panel or
-on your own photo. Click to place, drag to move. Edit or delete it with the buttons next to it.
+A separate program, `dist\DCS-ButtonBox.exe` (or *New button box* on **Hardware Detection**, which
+opens it too).
 
-**Export** writes a box (names, layout, photo and callouts) to one `.dcsbox` file to share;
-**Import** adds one.
+1. Click on the panel where a control sits.
+2. Press it on your box (flip the switch, turn the knob, push the hat). The button number is read
+   from the controller, numbered as DCS numbers it. The first press also picks the device.
+3. Type its label if you like, and click the next one. Press *Save button box*.
 
-Each box is saved as `%APPDATA%\DCSKneeboardGenerator\hardware.d\custom_*.json`. The box must have at least
-one binding in DCS to appear as a device.
+While nothing is waiting, pressing a control on the box lights up its marker, so you can check your
+work. *Press again* reassigns a control; drag to move; *Delete* removes; *Use a photo* places the
+controls on a picture. **Export** and **Import** share a box as one `.dcsbox` file. The tool only
+reads controllers; it does not take them away from DCS.
 
 ## Limits worth knowing
 

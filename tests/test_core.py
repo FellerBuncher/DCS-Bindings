@@ -12,6 +12,7 @@ from dcskb.core.detect import connected_devices, detect_installations
 from dcskb.core.gripmap import suggest, translate
 from dcskb.core.guide import build_labels
 from dcskb.core.hardware import HardwareDatabase, Item
+from dcskb.core.livepad import PressDetector, State
 from dcskb.core.models import Binding, DcsInstallation, Device, Module, ScanResult
 from dcskb.core.naming import key_label
 from dcskb.core.parser import Scanner, apply_diff, mark_connections
@@ -693,3 +694,37 @@ def test_two_controllers_of_one_model_are_chosen_separately(tmp_path):
     assert len(set(result.keys)) == 2 and len(set(result.labels)) == 2
     service.set_page_selected(result, 0, False)
     assert [service.page_selected(result, i) for i in (0, 1)] == [False, True]
+
+
+def held(*buttons, povs=("",), axes=(0,) * 8):
+    return State(frozenset(buttons), tuple(povs), tuple(axes))
+
+
+def detect(*frames, axes=True, step=0.1):
+    detector = PressDetector(axes)
+    for number, frame in enumerate(frames):
+        if found := detector.feed(number * step, {"box": frame}):
+            return found[1]
+    return None
+
+
+def test_press_detector():
+    assert detect(held(), held(5)) == "JOY_BTN5"
+    assert detect(held(3), held(3), held(3, 7)) == "JOY_BTN7"        # switches already on
+    assert detect(held(), held()) is None
+    assert detect(held(), held(povs=("R",))) == "JOY_BTN_POV1_R"
+    # A switch that was on and is flipped off is reported after a moment ...
+    assert detect(held(9), *[held()] * 8) == "JOY_BTN9"
+    # ... unless it clicks into another position first (three-way switch).
+    assert detect(held(9), held(), held(10)) == "JOY_BTN10"
+    moved = (40000,) + (0,) * 7
+    assert detect(held(), *[held(axes=moved)] * 8) == "JOY_X"
+    assert detect(held(), held(axes=moved), held(4, axes=moved)) == "JOY_BTN4"   # button wins
+    assert detect(held(), *[held(axes=moved)] * 8, axes=False) is None
+    assert detect(held(), *[held(axes=(900,) + (0,) * 7)] * 8) is None             # drift
+
+
+def test_press_detector_tells_devices_apart():
+    detector = PressDetector()
+    assert detector.feed(0, {"a": held(), "b": held(2)}) is None
+    assert detector.feed(1, {"a": held(), "b": held(2, 3)}) == ("b", "JOY_BTN3")

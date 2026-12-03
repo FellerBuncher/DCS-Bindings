@@ -170,7 +170,8 @@ and restores without replacing newer files.
 - New image source: subclass `ImageProvider` and append to `images.PROVIDERS`.
 - New aircraft naming: `data/modules.json`.
 - New diagram: add a builder to `schematics.BUILDERS`.
-- Home-made boxes: `ui/box_editor.py` writes one hardware pack per box (`custom: true`, `panel` =
+- Home-made boxes: DCS-ButtonBox (`ui/box_tool.py`, entry `buttonbox.py`; `core/livepad.py` reads
+  DirectInput state and turns it into DCS keys) writes one hardware pack per box (`custom: true`, `panel` =
   key -> x, y, shape). Custom definitions take priority over built-in matching;
   `schematics.custom_panel` draws them.
 

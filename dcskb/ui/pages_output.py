@@ -14,7 +14,6 @@ from PIL import Image, ImageDraw
 from ..core import schematics
 from ..core.hardware import NO_GRIP
 from ..core.images import ALLOWED_UPLOADS
-from .box_editor import ButtonBoxEditor
 from .callout_editor import CalloutEditor
 from .grip_numbers import GripNumbersDialog
 from .pdf_import import PdfImportDialog
@@ -381,9 +380,7 @@ class ImagePage(Page):
         if not profile:
             return
         if profile.component and profile.component.custom:
-            if ButtonBoxEditor(self, self.service, profile.component, profile.device).exec():
-                self.window.invalidate()
-                self.enter()
+            self.window.open_box_tool(profile.component.id, profile.device.guid)
             return
         keys = set()
         for module in self.window.selected_modules():

@@ -55,6 +55,9 @@ def selftest(report: Path) -> int:
 
 
 def main() -> int:
+    if "--buttonbox" in sys.argv[1:]:             # the button box tool, started from the app
+        from dcskb.ui.box_tool import run as run_box_tool
+        return run_box_tool(sys.argv[1:])
     if len(sys.argv) == 3 and sys.argv[1] == "--selftest":
         return selftest(Path(sys.argv[2]))
     from dcskb.ui.main_window import run

@@ -7,7 +7,7 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QThreadPool, QTimer, Qt
+from PySide6.QtCore import QProcess, QThreadPool, QTimer, Qt
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QListWidget,
                                QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar,
@@ -33,6 +33,7 @@ class MainWindow(QMainWindow):
         self.generated: list = []
         self.busy = False
         self._task = None
+        self.box_tool: QProcess | None = None
         self.index = 0
         self.setWindowTitle(f"{APP_NAME} {__version__}")
         self.setWindowIcon(QIcon(str(DATA / "app.ico")))
@@ -177,6 +178,44 @@ class MainWindow(QMainWindow):
             self.log(traceback.format_exc())
             self.warn(f"This step could not be shown: {exc}\nYou can go back and try again.")
 
+    # -- the separate button box tool -----------------------------------------
+    def open_box_tool(self, box_id: str = "", device_guid: str = ""):
+        """Run DCS-ButtonBox and take over what it saved when it closes."""
+        if self.box_tool is not None:
+            return
+        arguments = ["--buttonbox", "--from-app"]
+        if box_id:
+            arguments += ["--box", box_id]
+        if device_guid:
+            arguments += ["--device", device_guid]
+        if not getattr(sys, "frozen", False):
+            arguments.insert(0, str(Path(__file__).resolve().parents[2] / "main.py"))
+        self.service.config.save()
+        process = QProcess(self)
+        process.finished.connect(lambda *_: self._box_tool_closed())
+        process.errorOccurred.connect(
+            lambda error: error == QProcess.FailedToStart and self._box_tool_closed(
+                "The button box tool could not be started."))
+        self.box_tool = process
+        # One writer at a time: this window waits while the tool is open.
+        self.centralWidget().setEnabled(False)
+        self.status("The button box tool is open. Close it to continue here.")
+        process.start(sys.executable, arguments)
+
+    def _box_tool_closed(self, problem: str = ""):
+        if self.box_tool is None:
+            return
+        self.box_tool = None
+        self.centralWidget().setEnabled(True)
+        self.service.config.load()
+        self.service.hardware.reload()
+        self.invalidate()
+        self._show_page(self.index)
+        if problem:
+            self.warn(problem)
+        else:
+            self.status("Button box tool closed; your boxes are up to date.")
+
     # -- shared state ----------------------------------------------------------
     def invalidate(self):
         """A choice that affects page content changed: pages must be regenerated."""
@@ -291,6 +330,10 @@ class MainWindow(QMainWindow):
             self.service.config.save()
 
     def closeEvent(self, event):
+        if self.box_tool is not None:
+            self.status("Close the button box tool first.")
+            event.ignore()
+            return
         if self.busy:
             self.status("Please wait for the current operation to finish before closing.")
             event.ignore()

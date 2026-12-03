@@ -14,7 +14,7 @@ from .images import ImageStore, quality
 from .models import DcsInstallation, Device, Module, ScanResult
 from .modules import extra_kneeboard_ids, is_helicopter
 from .naming import key_label
-from .parser import Scanner, mark_connections
+from .parser import Scanner, guid_of, mark_connections
 from .render import PageSet, Row, render_pages
 from .storage import Config
 
@@ -302,6 +302,17 @@ class KneeboardService:
         self.hardware.save_custom(item)
         self.config.save()
         return item, note
+
+    def device_key(self, name: str, guid: str) -> str:
+        """The key of an attached device, spelled the way DCS's binding files spell it."""
+        self.installations = self.installations or self.detect()
+        installation = self.current_installation()
+        if installation:
+            for path in installation.input_dir.glob("*/joystick/*.diff.lua"):
+                key = path.name[: -len(".diff.lua")]
+                if guid_of(key) == guid.lower():
+                    return key
+        return f"{name} {{{guid.upper()}}}"
 
     # -- custom button boxes -----------------------------------------------------
     def custom_boxes(self) -> list[Item]:

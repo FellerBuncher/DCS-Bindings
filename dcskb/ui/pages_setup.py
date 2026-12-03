@@ -11,7 +11,6 @@ from ..core import detect
 from ..core.boxshare import EXTENSION
 from ..core.naming import key_label, key_sort
 from ..core.service import LEFT_HAND
-from .box_editor import ButtonBoxEditor
 from .cleanup_dialog import CleanupDialog
 from .common import Page, button, fix_column, hint, tree
 
@@ -296,10 +295,7 @@ class HardwarePage(Page):
         return None, None
 
     def _open_editor(self, item, device):
-        if ButtonBoxEditor(self, self.service, item, device).exec():
-            self.window.invalidate()
-            self.window.status("Button box saved.")
-            self.enter()
+        self.window.open_box_tool(item.id if item else "", device.guid if device else "")
 
     def _new_box(self):
         self._open_editor(None, self._device())
