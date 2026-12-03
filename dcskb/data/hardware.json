@@ -187,7 +187,11 @@
     "Cougar(?!.*MFD)"
    ],
    "slot": "stick",
-   "search": "Thrustmaster HOTAS Cougar"
+   "search": "Thrustmaster HOTAS Cougar",
+   "image_urls": [
+    "https://hanskrohn.com/wp-content/uploads/2019/04/Cougar_Gray_1b.jpg",
+    "https://hanskrohn.com/wp-content/uploads/2019/04/Cougar_Gray_2b.jpg"
+   ]
   },
   {
    "id": "virpil_collective",
@@ -582,7 +586,10 @@
    "match": [
     "CH PRO PEDALS|CH Pro Pedals"
    ],
-   "search": "CH Products Pro Pedals"
+   "search": "CH Products Pro Pedals",
+   "image_urls": [
+    "https://chproducts.com/Pro-Pedals-v13-d-716.html-do=thumbnailer.get&src=images-chproducts-products-Simulation-PP.jpg&w=200&h=200&method=surface&quality=80.jpeg"
+   ]
   },
   {
    "id": "mfg_pedals",
@@ -592,7 +599,12 @@
    "match": [
     "MFG Crosswind"
    ],
-   "search": "MFG Crosswind Pedals"
+   "search": "MFG Crosswind Pedals",
+   "image_urls": [
+    "https://mfg-sim.com/225-thickbox_default/mfg-crosswind-v3-base.jpg",
+    "https://mfg-sim.com/216-thickbox_default/mfg-crosswind-v3-base.jpg",
+    "https://mfg-sim.com/498-large_default/mfg-crosswind-v3-combat-rudder-pedals.jpg"
+   ]
   },
   {
    "id": "a10c_ufc",
@@ -853,7 +865,13 @@
    "match": [
     "CDT-VMAX"
    ],
-   "search": "Virpil CDT-VMAX Throttle"
+   "search": "Virpil CDT-VMAX Throttle",
+   "image_urls": [
+    "https://eu.virpil-controls.com/cdn/shop/files/virpil-controls-cdt-vmax-throttle.1047.jpg?width=1600",
+    "https://eu.virpil-controls.com/cdn/shop/files/virpil-controls-cdt-vmax-throttle.1050.jpg?width=1600",
+    "https://eu.virpil-controls.com/cdn/shop/files/virpil-controls-cdt-vmax-throttle.1046.jpg?width=1600",
+    "https://eu.virpil-controls.com/cdn/shop/files/CDT-VMAX_Dimensions.jpg?width=1600"
+   ]
   },
   {
    "id": "virpil_aeromax_throttle",
@@ -1182,7 +1200,11 @@
    "match": [
     "Logitech G940"
    ],
-   "search": "Logitech G940 Flight System"
+   "search": "Logitech G940 Flight System",
+   "image_urls": [
+    "https://lanoc.org/images/stories/Reviews/logitech_g940/IMG_9493_lanoc.jpg",
+    "https://lanoc.org/images/stories/Reviews/logitech_g940/IMG_9476_lanoc.jpg"
+   ]
   },
   {
    "id": "ch_throttle",
@@ -1192,7 +1214,10 @@
    "match": [
     "CH PRO THROTTLE"
    ],
-   "search": "CH Products Pro Throttle"
+   "search": "CH Products Pro Throttle",
+   "image_urls": [
+    "https://chproducts.com/Pro-Throttle-v13-d-719.html-do=thumbnailer.get&src=images-chproducts-products-Simulation-PT.jpg&w=200&h=200&method=surface&quality=80.jpeg"
+   ]
   },
   {
    "id": "ch_fighterstick",
@@ -1202,7 +1227,10 @@
    "match": [
     "CH FIGHTERSTICK"
    ],
-   "search": "CH Products Fighterstick"
+   "search": "CH Products Fighterstick",
+   "image_urls": [
+    "https://chproducts.com/Fighterstick-v13-d-722.html-do=thumbnailer.get&src=images-chproducts-products-Simulation-FTR.jpg&w=200&h=200&method=surface&quality=80.jpeg"
+   ]
   },
   {
    "id": "ch_mfp",
@@ -1212,7 +1240,10 @@
    "match": [
     "CH MULTI FUNCTION"
    ],
-   "search": "CH Products Multi Function Panel"
+   "search": "CH Products Multi Function Panel",
+   "image_urls": [
+    "https://chproducts.com/Multi-Function-Panel-v13-d-724.html-do=thumbnailer.get&src=images-chproducts-products-Simulation-mfp.jpg&w=200&h=200&method=surface&quality=80.jpeg"
+   ]
   },
   {
    "id": "ms_sidewinder",
@@ -1222,7 +1253,10 @@
    "match": [
     "SideWinder"
    ],
-   "search": "Microsoft SideWinder Force Feedback 2"
+   "search": "Microsoft SideWinder Force Feedback 2",
+   "image_urls": [
+    "https://upload.wikimedia.org/wikipedia/commons/2/25/MS-FF2-JoyStick_%283839550620%29.jpg"
+   ]
   },
   {
    "id": "tb_flightstick",
@@ -1384,7 +1418,10 @@
     "Total Controls MFBB",
     "TC Apache MPD"
    ],
-   "search": "Total Controls Multi-Function Button Box"
+   "search": "Total Controls Multi-Function Button Box",
+   "image_urls": [
+    "https://i0.wp.com/totalcontrols.eu/wp-content/uploads/2020/03/Button-Box-Fri.png"
+   ]
   }
  ],
  "grips": [
@@ -1476,17 +1513,27 @@
   },
   {
    "id": "grip_virpil_cm3",
-   "name": "Virpil MongoosT-50CM3 Grip",
+   "name": "Virpil MongoosT-50CM2/CM3 Grip",
    "manufacturer": "Virpil",
    "slot": "stick",
-   "search": "VIRPIL MongoosT-50CM3 grip"
+   "search": "VIRPIL MongoosT-50CM3 grip",
+   "image_urls": [
+    "https://www.helisimmer.com/media/19222/virpil-vpc-mongoost-50cm2-grip-02.jpg",
+    "https://www.helisimmer.com/media/19224/virpil-vpc-mongoost-50cm2-grip-04.jpg",
+    "https://www.helisimmer.com/media/19228/virpil-vpc-mongoost-50cm2-grip-01.jpg"
+   ]
   },
   {
    "id": "grip_virpil_warbrd",
    "name": "Virpil WarBRD Grip",
    "manufacturer": "Virpil",
    "slot": "stick",
-   "search": "Virpil Virpil WarBRD Grip grip"
+   "search": "Virpil Virpil WarBRD Grip grip",
+   "image_urls": [
+    "https://stormbirds.blog/wp-content/uploads/2019/06/virpil-warbrd-02.jpg?w=1600",
+    "https://stormbirds.blog/wp-content/uploads/2019/06/virpil-warbrd-03.jpg?w=1600",
+    "https://stormbirds.blog/wp-content/uploads/2019/06/virpil-warbrd-08.jpg?w=1600"
+   ]
   },
   {
    "id": "grip_vkb_mcg",
@@ -1577,7 +1624,9 @@
    "search": "VIRPIL SharKa-50 collective grip",
    "image_urls": [
     "https://cdn.shopify.com/s/files/1/0950/8264/3722/files/VPC-011_01-e.jpg?v=1785818375&width=1600",
-    "https://cdn.shopify.com/s/files/1/0950/8264/3722/files/VPC-011_02-e.jpg?v=1785818375&width=1600"
+    "https://cdn.shopify.com/s/files/1/0950/8264/3722/files/VPC-011_02-e.jpg?v=1785818375&width=1600",
+    "https://eu.virpil-controls.com/cdn/shop/files/SharKa-50_Inputs.jpg?width=1600",
+    "https://eu.virpil-controls.com/cdn/shop/files/SharKa-50_Button-Labels.webp?width=1600"
    ]
   },
   {
