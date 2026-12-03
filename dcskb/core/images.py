@@ -30,7 +30,7 @@ MIN_SIDE = 300
 # Generic client name: no personal details are ever sent.
 HEADERS = {"User-Agent": "DCS-Bindings/1.0 (desktop app)",
            "Accept-Language": "en-US,en;q=0.8"}
-PREFERRED_DOMAINS = {"thrustmaster.com": 3, "virpil": 3, "vkb": 3, "winwing": 3, "wwsimstore": 3,
+PREFERRED_DOMAINS = {"thrustmaster.com": 3, "virpil": 3, "vkb": 3,
                      "mozaracing": 3, "logitechg.com": 3, "realsimulator": 3, "vpforce": 3,
                      "wikimedia.org": 1}
 
@@ -134,7 +134,7 @@ class ReviewedPhotoProvider(ImageProvider):
 
 
 # Flight-sim shops whose storefront offers a public product search.
-SHOPS = ("eu.virpil-controls.com", "flightsimwebshop.com", "www.flightvelocity.com",
+SHOPS = ("eu.virpil-controls.com", "vkbsimcontrollers.com", "flightsimwebshop.com", "www.flightvelocity.com",
          "www.advancedsimracing.com", "simracewebshop.com", "simufy.com", "mozaracing.com")
 _ACCESSORY = ("bundle", "spring", "adapter", "cable", "mount", "extension", "plate", "detent",
               "knob", "sticker", "cover", "kit", "stand", "holder", "bracket", "upgrade", "damper")

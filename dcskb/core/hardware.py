@@ -96,11 +96,16 @@ class HardwareDatabase:
 
     def identify(self, device_name: str) -> Item | None:
         """The matching component, or None if it cannot be identified."""
-        # The player's own definitions win over the built-in patterns.
-        for item in sorted(self.components.values(), key=lambda i: not i.custom):
-            if any(re.search(p, device_name, re.IGNORECASE) for p in item.match):
-                return item
-        return None
+        # The player's own definitions win over the built-in patterns; among those, the
+        # pattern that explains most of the device name is the most specific one.
+        best, best_score = None, (False, -1)
+        for item in self.components.values():
+            for pattern in item.match:
+                if found := re.search(pattern, device_name, re.IGNORECASE):
+                    score = (item.custom, len(found[0]))
+                    if score > best_score:
+                        best, best_score = item, score
+        return best
 
     # -- user-made button boxes -----------------------------------------------
     @staticmethod

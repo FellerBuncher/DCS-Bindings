@@ -728,3 +728,29 @@ def test_press_detector_tells_devices_apart():
     detector = PressDetector()
     assert detector.feed(0, {"a": held(), "b": held(2)}) is None
     assert detector.feed(1, {"a": held(), "b": held(2, 3)}) == ("b", "JOY_BTN3")
+
+
+@pytest.mark.parametrize("name, expected", [
+    ("Joystick - HOTAS Warthog", "tm_warthog_stick"), ("Throttle - HOTAS Warthog", "tm_warthog_throttle"),
+    ("F16 MFD 3", "tm_cougar_mfd"), ("T.16000M", "tm_t16000"), ("TWCS Throttle", "tm_twcs"),
+    ("T.Flight Hotas X", "tm_hotas_x"), ("F-16C Viper TQS", "tm_viper_tqs"),
+    ("Thrustmaster HOTAS Cougar", "tm_cougar_stick"), ("Logitech Extreme 3D", "logi_extreme3d"),
+    ("X56 H.O.T.A.S. Throttle", "logi_x56_throttle"), ("CH PRO PEDALS USB ", "ch_pedals"),
+    ("CH PRO THROTTLE USB ", "ch_throttle"), ("SideWinder Force Feedback 2 Joystick", "ms_sidewinder"),
+    ("RIGHT VPC Panel #1", "virpil_panel"), ("LEFT VPC Panel #2", "virpil_panel2"),
+    ("RIGHT VPC Control Panel 3", "virpil_panel3"), ("LEFT VPC SharKa-50 Panel", "virpil_sharka_panel"),
+    ("LEFT VPC Rotor TCS PLUS", "virpil_collective"), ("RIGHT VPC Stick WarBRD", "virpil_warbrd_base"),
+    ("MOZA AB9 FFB Base", "moza_ab9"), ("MOZA MTP Throttle Panel", "moza_mtp"),
+    ("MOZA MTLP Take-off Landing Pane", "moza_mtlp"), ("MOZA MRP Rudder Pedals", "moza_mrp"),
+    ("WINWING ICP", "ww_icp"), ("WINWING UFC1 + HUD1", "ww_ufc"), ("WINWING MFD1-A", "ww_mfd"),
+    ("WINWING F18 TAKEOFF PANEL", "ww_panel"), ("WINWING SKYWALKER Metal Rudder Pedals", "ww_pedals"),
+    ("WINWING THROTTLE BASE2 + F18 HANDLE", "ww_orion_throttle"),
+    ("WINWING JOYSTICK BASE2 + JGRIP-F16", "ww_orion_stick"),
+    ("WINCTRL URSA MINOR Combat Joystick R", "ww_ursa_stick"),
+    ("WINCTRL URSA MINOR Combat Throttle Metal.EX", "ww_ursa_throttle"),
+    ("VKBSim Gladiator NXT R ", "vkb_gladiator"), ("VPforce Rhino FFB Rudder", "vpforce_rudder"),
+    ("TC Apache MPD Left", "tc_mfbb"), ("Total Controls Apache KU", "tc_apache_ku"),
+    ("A10C UFC", "a10c_ufc"),
+])
+def test_device_names_dcs_knows_are_recognised(name, expected):
+    assert HardwareDatabase().identify(name).id == expected
