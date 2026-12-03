@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from dcskb.core import cleanup, images, installer, luatable, reminder
+from dcskb.core import backup, cleanup, images, installer, luatable, reminder
 from dcskb.core.detect import connected_devices, detect_installations
 from dcskb.core.gripmap import suggest, translate
 from dcskb.core.guide import build_labels
@@ -754,3 +754,168 @@ def test_press_detector_tells_devices_apart():
 ])
 def test_device_names_dcs_knows_are_recognised(name, expected):
     assert HardwareDatabase().identify(name).id == expected
+
+
+def mfd_setup(tmp_path):
+    """Two like MFD frames and a stick; one aircraft."""
+    saved = tmp_path / "Saved Games" / "DCS"
+    joystick = saved / "Config" / "Input" / "FA-18C_hornet" / "joystick"
+    joystick.mkdir(parents=True)
+    names = [f"F16 MFD {n} {{{c * 8}-2222-3333-4444-555555555555}}" for n, c in ((1, "A"), (2, "B"))]
+    for name in names:
+        (joystick / f"{name}.diff.lua").write_text(
+            'local d = {["keyDiffs"] = {["a"] = {["name"] = "OSB 1", '
+            '["added"] = {[1] = {["key"] = "JOY_BTN1"}}}}} return d')
+    service = KneeboardService(Config(tmp_path / "home"))
+    service.config["output_dir"] = str(tmp_path / "out")
+    service.config["backup_dir"] = str(tmp_path / "backups")
+    installation = DcsInstallation("DCS", saved)
+    service.installations = [installation]
+    service.scan = Scanner(installation, include_defaults=False).scan()
+    return service, installation, joystick, names
+
+
+def test_positions_tell_like_controllers_apart(tmp_path):
+    service, _, _, names = mfd_setup(tmp_path)
+    first, second = (service.scan.devices[n] for n in names)
+    module = service.scan.modules[0]
+    assert "[AAAAAAAA]" in service.device_label(first)
+    # Same bindings and no positions: only one page is worth printing.
+    assert len(service.generate([module], lambda m: None)[0].files) == 1
+
+    service.set_position(first.key, "right")
+    service.set_position(second.key, "  left ")
+    assert service.device_label(first) == "Thrustmaster MFD Cougar – Right" \
+        or service.device_label(first).endswith(" – Right")
+    assert "[" not in service.device_label(first) + service.device_label(second)
+    assert [d.key for d in service.included_devices(module)] == [second.key, first.key]
+    assert service.page_set(module, first).position == "Right"
+    result = service.generate([module], lambda m: None)[0]
+    assert len(result.files) == 2
+    assert result.files[0].name.endswith("_Left_p1.png") or "_Left_" in result.files[0].name
+    assert "Right" in result.labels[1]
+
+    service.set_position(second.key, "Right")
+    assert service.position_clashes() and "[" in service.device_label(first)
+    service.set_position(second.key, "")
+    assert service.position(second) == "" and not service.position_clashes()
+
+
+@pytest.mark.parametrize("layout", ["guide", "table"])
+def test_position_is_printed_on_the_page(tmp_path, layout):
+    picture = tmp_path / "frame.png"
+    Image.new("RGB", (600, 600), "white").save(picture)
+    def render(position):
+        spec = PageSet("F/A-18C", "MFD", "", [Row("JOY_BTN1", "OSB 1", ["Menu"])], image=picture,
+                       views=[(picture, {"JOY_BTN1": (0.5, 0.5)})], position=position)
+        return render_pages(spec, "day", layout)[0].tobytes()
+    assert render("Left") != render("") and render("Left") != render("Bottom")
+
+
+def conflict_setup(tmp_path):
+    saved = tmp_path / "Saved Games" / "DCS"
+    folder = saved / "Config" / "Input" / "FA-18C_hornet"
+    (folder / "joystick").mkdir(parents=True)
+    folder.joinpath("modifiers.lua").write_text(
+        'local m = {["JOY_BTN4"] = {["device"] = "Stick {%s}", ["key"] = "JOY_BTN4", '
+        '["switch"] = false}} return m' % GUID.strip("{}"))
+    module = Module("FA-18C_hornet", "F/A-18C", "FA-18C_hornet")
+    stick, panel = f"Stick {GUID}", "Panel {99999999-2222-3333-4444-555555555555}"
+    module.bindings[stick] = [
+        Binding("JOY_BTN1", "Fire"), Binding("JOY_BTN1", "Jettison"),
+        Binding("JOY_BTN2", "Trim", modifiers=("JOY_BTN4",)), Binding("JOY_BTN4", "Chaff"),
+        Binding("JOY_BTN8", "Fire"),
+        Binding("JOY_BTN9", "A", source="default"), Binding("JOY_BTN9", "B", source="default"),
+        Binding("JOY_BTN_POV1_U", "Trim Up"),
+        Binding("JOY_Y", "Pitch", is_axis=True, source="default")]
+    module.hidden[stick] = [Binding("JOY_BTN_POV1_U", "View Up", source="default")]
+    module.bindings[panel] = [Binding("JOY_Y", "Pitch", is_axis=True, source="default")]
+    scan = ScanResult(DcsInstallation("DCS", saved), [module],
+                      {k: Device(k, k.split(" {")[0], k.split("{")[1][:-1], True)
+                       for k in (stick, panel)})
+    service = KneeboardService(Config(tmp_path / "home"))
+    service.scan = scan
+    return service, panel
+
+
+def test_double_bindings_are_found(tmp_path):
+    service, panel = conflict_setup(tmp_path)
+    found = service.double_bindings()
+    assert [c.kind for c in found] == ["axis", "input", "input", "modifier", "twice"]
+    assert found[0].subject == "Pitch" and len(found[0].details) == 2
+    subjects = " ".join(c.subject for c in found if c.kind == "input")
+    assert "Btn 1" in subjects and "POV1 Up" in subjects      # also against a hidden view default
+    assert "Btn 9" not in subjects                            # DCS's own doubles are left alone
+    assert found[-1].subject == "Fire" and not found[-1].serious
+
+    service.set_intended(found[1], True)
+    again = KneeboardService(Config(service.config.home))
+    again.scan = service.scan
+    assert [c.intended for c in again.double_bindings()].count(True) == 1
+
+
+def test_default_axes_a_controller_does_not_have_are_no_conflict(tmp_path):
+    service, panel = conflict_setup(tmp_path)
+    service.axes = {service.scan.devices[panel].guid.lower(): set()}
+    assert "axis" not in [c.kind for c in service.double_bindings()]
+    service.axes = {service.scan.devices[panel].guid.lower(): {"JOY_Y"}}
+    assert "axis" in [c.kind for c in service.double_bindings()]
+    service.scan.devices[panel].connected = False
+    assert "axis" not in [c.kind for c in service.double_bindings()]
+
+
+def test_back_up_and_restore_bindings(tmp_path, monkeypatch):
+    monkeypatch.setattr("dcskb.core.backup.dcs_running", lambda: False)
+    service, installation, joystick, names = mfd_setup(tmp_path)
+    first, second = (joystick / f"{n}.diff.lua" for n in names)
+    long_name = joystick.parent / ("modifiers.lua")
+    long_name.write_text("local m = {} return m")
+    original = first.read_text()
+    made = service.back_up("before")
+    assert len(made.files) == 3 and made.note == "before" and made.aircraft == ["FA-18C_hornet"]
+
+    first.write_text("changed")
+    second.unlink()
+    extra = joystick / "New Thing.diff.lua"
+    extra.write_text("new")
+    previous, report = service.restore_backup(made, {"FA-18C_hornet"})
+    assert first.read_text() == original and second.is_file() and extra.is_file()
+    assert len(report["restored"]) == 2 and not report["failed"]
+    assert previous.path.exists() and len(service.backups()) == 2
+    # The automatic backup undoes the restore; an exact return also removes newer files.
+    second.write_text("edited again")
+    service.restore_backup(previous, {"FA-18C_hornet"}, remove_added=True)
+    assert first.read_text() == "changed" and not second.exists() and extra.is_file()
+
+    service.restore_backup(made, set())                      # nothing ticked: nothing happens
+    assert first.read_text() == "changed"
+    monkeypatch.setattr("dcskb.core.backup.dcs_running", lambda: True)
+    with pytest.raises(ValueError, match="close DCS"):
+        service.restore_backup(made, {"FA-18C_hornet"})
+
+
+@pytest.mark.parametrize("name", ["../evil.lua", "a/../../evil.lua", "C:/evil.lua", "a\\evil.lua"])
+def test_backup_with_unsafe_paths_is_refused(tmp_path, name):
+    path = tmp_path / "bad.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("Input/" + name, "x")
+        archive.writestr("backup.json", json.dumps({"schema": 1, "files": {name: "0"}}))
+    with pytest.raises(ValueError):
+        backup.read(path)
+    assert backup.backups(tmp_path) == []
+
+
+def test_damaged_backup_changes_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr("dcskb.core.backup.dcs_running", lambda: False)
+    service, installation, joystick, names = mfd_setup(tmp_path)
+    made = service.back_up()
+    target = joystick / f"{names[0]}.diff.lua"
+    target.write_text("mine")
+    with zipfile.ZipFile(made.path) as archive:
+        entries = {n: archive.read(n) for n in archive.namelist()}
+    with zipfile.ZipFile(made.path, "w") as archive:
+        for entry, data in entries.items():
+            archive.writestr(entry, b"tampered" if entry.endswith(".diff.lua") else data)
+    with pytest.raises(ValueError, match="damaged"):
+        service.restore_backup(made, {"FA-18C_hornet"})
+    assert target.read_text() == "mine" and len(service.backups()) == 1

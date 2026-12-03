@@ -41,7 +41,8 @@ JSON, because it is readable and hand-editable and the data is small. Root:
 
 `config.json` keys: `theme`, `logo`, `saved_games`, `install_dir`, `output_dir`,
 `include_defaults`, `online_search`, `page_style`, `hardware_overrides` (device -> component),
-`excluded_devices`, `included_devices`, `custom_names`, `grips` (module -> device -> grip),
+`excluded_devices`, `included_devices`, `custom_names`, `positions` (device -> where it sits),
+`intended_doubles`, `backup_dir`, `grips` (module -> device -> grip),
 `images` (item -> files, selected), `hotspots` (callout id -> image, points 0..1),
 `control_names`, `modules` (selected, install).
 
@@ -105,6 +106,8 @@ entry, and the step can be retried.
 | `ImageProvider` (+ `ProductPageProvider`, `BingProvider`, `WikimediaProvider`), `ImageStore` | pictures |
 | `PageSet`, `Row` | renderer input |
 | `InstallItem` | one planned copy |
+| `conflicts.Conflict`, `Controller` | double bindings (`core/conflicts.py`, read only) |
+| `backup.Backup`, `Difference` | zip of `Config\Input` with SHA-256 per file; restore makes a safety backup first (`core/backup.py`) |
 | `Config` | persistence |
 | `KneeboardService`, `Profile`, `GeneratedModule` | application logic |
 | `MainWindow`, `Page` subclasses, `Task`, `CalloutEditor` | UI |

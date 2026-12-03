@@ -145,12 +145,24 @@ def _pov_way(value: int) -> str:
     return POV_WAYS[((value + 2250) // 4500) % 8]
 
 
+class _Range(ctypes.Structure):                 # DIPROPRANGE
+    _fields_ = [(name, ctypes.c_uint32) for name in ("size", "header_size", "object", "how")]         + [("low", ctypes.c_int32), ("high", ctypes.c_int32)]
+
+
+def _has_axis(device: ctypes.c_void_p, offset: int) -> bool:
+    """Whether the object at this place in the data format exists: only then has it a range."""
+    value = _Range(size=ctypes.sizeof(_Range), header_size=16, object=offset, how=1)  # BYOFFSET
+    return _method(device, 5, ctypes.c_void_p, ctypes.POINTER(_Range))(
+        ctypes.c_void_p(4), ctypes.byref(value)) == 0                  # DIPROP_RANGE
+
+
 class ControllerReader:
     """All attached game controllers, ready to be polled. Close when done."""
 
     def __init__(self, window_handle: int):
         self.names: dict[str, str] = {}          # instance GUID -> product name
         self._devices: dict[str, tuple] = {}     # GUID -> (interface, hat count)
+        self.axes: dict[str, set[str]] = {}      # GUID -> axis keys the hardware really has
         self._input = ctypes.c_void_p()
         self.error = ""
         if sys.platform != "win32":
@@ -209,6 +221,8 @@ class ControllerReader:
             key = instance.text()
             self.names[key] = name
             self._devices[key] = (device, min(capabilities.povs, 4))
+            self.axes[key] = {name for index, name in enumerate(AXIS_KEYS)
+                              if _has_axis(device, index * 4)}
 
     def read(self) -> dict[str, State]:
         states = {}

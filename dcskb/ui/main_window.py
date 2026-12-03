@@ -14,7 +14,9 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, Q
                                QStackedWidget, QVBoxLayout, QWidget)
 
 from .. import APP_NAME, __version__
+from ..core.livepad import ControllerReader
 from ..core.service import KneeboardService
+from .backup_dialog import BackupDialog
 from .common import Task, button
 from .install_page import InstallPage
 from .pages_output import GeneratePage, GripPage, ImagePage, OwnedGripsPage
@@ -109,6 +111,8 @@ class MainWindow(QMainWindow):
         title.setObjectName("appTitle")
         row.addWidget(title)
         row.addStretch()
+        self.backup_button = button("Back up / restore bindings…", self.open_backups)
+        row.addWidget(self.backup_button)
         self.theme_button = button("", self.toggle_theme)
         row.addWidget(self.theme_button)
         return header
@@ -216,6 +220,41 @@ class MainWindow(QMainWindow):
         else:
             self.status("Button box tool closed; your boxes are up to date.")
 
+    # -- bindings --------------------------------------------------------------
+    def refresh_axes(self):
+        """Ask the attached controllers which axes they really have."""
+        reader = ControllerReader(int(self.winId()))
+        try:
+            self.service.axes = {k.lower(): v for k, v in reader.axes.items()}
+        finally:
+            reader.close()
+
+    def rescan(self, then=None):
+        """Read the bindings again, e.g. after they changed on disk."""
+        installation = self.service.current_installation()
+        if not installation:
+            return
+        self.invalidate()
+
+        def done(_):
+            self.pages[1].show_scan()
+            self._show_page(self.index)
+            if then:
+                then()
+
+        self.run_task("Reading DCS bindings again",
+                      lambda log, progress: self.service.run_scan(installation, log, progress), done)
+
+    def open_backups(self):
+        if self.busy:
+            return
+        if not self.service.installations:
+            self.service.detect()
+        dialog = BackupDialog(self, self)
+        dialog.exec()
+        if dialog.changed:
+            self.rescan()
+
     # -- shared state ----------------------------------------------------------
     def invalidate(self):
         """A choice that affects page content changed: pages must be regenerated."""
@@ -296,6 +335,7 @@ class MainWindow(QMainWindow):
         self.busy = busy
         self.stack.setEnabled(not busy)
         self.steps.setEnabled(not busy)
+        self.backup_button.setEnabled(not busy)
         self.back_button.setEnabled(not busy and self.index > 0)
         self.next_button.setEnabled(not busy and self.index < len(self.pages) - 1)
         if not busy:

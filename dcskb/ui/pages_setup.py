@@ -1,18 +1,23 @@
 """Welcome, DCS detection, hardware detection and module review."""
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QTimer, Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel, QInputDialog,
                                QLineEdit, QMessageBox, QRadioButton, QTreeWidgetItem)
 
 from ..core import detect
 from ..core.boxshare import EXTENSION
+from ..core.livepad import ControllerReader, PressDetector
 from ..core.naming import key_label, key_sort
-from ..core.service import LEFT_HAND
+from ..core.service import LEFT_HAND, POSITION_LENGTH, POSITIONS
 from .cleanup_dialog import CleanupDialog
 from .common import Page, button, fix_column, hint, tree
+from .doubles_dialog import DoublesDialog
+from .theme import colour
 
 
 class WelcomePage(Page):
@@ -67,6 +72,7 @@ class DetectionPage(Page):
         self.scan_button = button("Read bindings", self.scan, primary=True)
         row = QHBoxLayout()
         row.addWidget(self.scan_button)
+        row.addWidget(button("Back up / restore bindings…", window.open_backups))
         row.addStretch()
         self.body.addLayout(row)
         self.result = tree(["Module", "Devices", "Bindings"])
@@ -144,13 +150,14 @@ class DetectionPage(Page):
             lambda _: self._scanned(then))
 
     def _scanned(self, then):
-        self._show()
+        self.show_scan()
         self.service.config["remember_session"] = True
         self.service.config.save()
         if then:
             then()
 
-    def _show(self):
+    def show_scan(self):
+        self.window.refresh_axes()
         self.result.clear()
         scan = self.service.scan
         for module in scan.modules:
@@ -158,6 +165,10 @@ class DetectionPage(Page):
         for warning in scan.warnings:
             self.window.log(f"Warning: {warning}")
         extra = f"  {len(scan.warnings)} warning(s) - see the log." if scan.warnings else ""
+        doubles = [c for c in self.service.double_bindings() if c.serious]
+        if doubles:
+            extra += (f"  WARNING: {len(doubles)} double binding(s) in "
+                      f"{len({c.module for c in doubles})} aircraft - see Module Review.")
         self.window.status(f"Found {len(scan.modules)} modules and {len(scan.devices)} devices.{extra}")
 
     def ready(self):
@@ -170,7 +181,8 @@ class HardwarePage(Page):
     title = "Hardware Detection"
     explanation = ("Controllers found in your bindings (keyboard and mouse are ignored). Untick "
                    "devices you do not want pages for. Where recognition failed, choose the matching "
-                   "hardware - or leave it and add your own pictures on the Image Review step.")
+                   "hardware. Set a position for like devices (left MFD, bottom MFD, ...): it is "
+                   "printed on their kneeboard pages.")
 
     def __init__(self, window):
         super().__init__(window)
@@ -192,13 +204,23 @@ class HardwarePage(Page):
         self.show_old.toggled.connect(self._show_old_toggled)
         row.addWidget(self.show_old)
         row.addWidget(button("Clean up old controllers…", self._clean_up))
+        self.find_button = button("Which one is which? Press a button on it", self._find)
+        row.addWidget(self.find_button)
         row.addStretch()
         self.body.addLayout(row)
-        self.table = tree(["Use", "Device name in DCS", "Connected", "Recognised as", "Label"], 1)
-        fix_column(self.table, 3, 290)
-        fix_column(self.table, 4, 130)
+        self.table = tree(["Use", "Device name in DCS", "Connected", "Recognised as", "Position",
+                           "Label"], 1)
+        fix_column(self.table, 3, 260)
+        fix_column(self.table, 4, 140)
+        fix_column(self.table, 5, 120)
         self.table.itemChanged.connect(self._toggled)
         self.body.addWidget(self.table, 1)
+        self.reader: ControllerReader | None = None
+        self.detector = PressDetector(axes=False)
+        self.deadline = 0.0
+        self.timer = QTimer(self)
+        self.timer.setInterval(30)
+        self.timer.timeout.connect(self._poll)
 
     def enter(self):
         scan = self.service.scan
@@ -232,12 +254,13 @@ class HardwarePage(Page):
             combo.currentIndexChanged.connect(
                 lambda _, c=combo, d=device: self._override(d, c.currentData()))
             self.table.setItemWidget(item, 3, combo)
+            self.table.setItemWidget(item, 4, self._position_box(device))
             label = QLineEdit(self.service.config["custom_names"].get(device.key, ""))
             label.setPlaceholderText("optional name")
             label.editingFinished.connect(lambda w=label, d=device: self._rename(d, w.text()))
-            self.table.setItemWidget(item, 4, label)
+            self.table.setItemWidget(item, 5, label)
         self.table.blockSignals(False)
-        notes = []
+        notes = self.service.position_clashes()
         if unknown:
             notes.append(f"{unknown} controller(s) could not be identified automatically. Please "
                          f"select the matching hardware or provide images later.")
@@ -247,6 +270,75 @@ class HardwarePage(Page):
                          f"an old ID [{device.short_guid}], so DCS is probably not using them. "
                          f"Check that aircraft's controls in DCS.")
         self.notice.setText("\n".join(notes))
+
+    # -- position ----------------------------------------------------------------
+    def _position_box(self, device):
+        box = QComboBox()
+        box.setEditable(True)               # any other wording may be typed
+        box.setInsertPolicy(QComboBox.NoInsert)
+        box.addItems(["", *POSITIONS])
+        box.lineEdit().setPlaceholderText("not set")
+        box.lineEdit().setMaxLength(POSITION_LENGTH)
+        box.setCurrentText(self.service.position(device))
+        box.activated.connect(lambda _, b=box, d=device: self._place(d, b.currentText()))
+        box.lineEdit().editingFinished.connect(
+            lambda b=box, d=device: self._place(d, b.currentText()))
+        return box
+
+    def _place(self, device, text):
+        before = self.service.position(device)
+        self.service.set_position(device.key, text)
+        if self.service.position(device) != before:
+            self.window.invalidate()
+            QTimer.singleShot(0, self.enter)    # after the box has finished emitting
+
+    # -- which row is which physical device ------------------------------------------
+    def _find(self):
+        if self.reader:
+            self._stop_finding("Stopped listening.")
+            return
+        self.reader = ControllerReader(int(self.window.winId()))
+        if self.reader.error or not self.reader.names:
+            self._stop_finding(self.reader.error or "No controllers are plugged in.")
+            return
+        self.detector.reset()
+        self.deadline = time.monotonic() + 30
+        self.find_button.setText("Listening… press a button (click to stop)")
+        self.window.status("Press any button on the device you want to find.")
+        self.timer.start()
+
+    def _poll(self):
+        if time.monotonic() > self.deadline:
+            self._stop_finding("No button was pressed.")
+            return
+        found = self.detector.feed(time.monotonic(), self.reader.read())
+        if not found:
+            return
+        identity, key = found[0].lower(), found[1]
+        name = " ".join(self.reader.names.get(found[0], "that controller").split())
+        for index in range(self.table.topLevelItemCount()):
+            item = self.table.topLevelItem(index)
+            if item.data(0, Qt.UserRole).guid.lower() == identity:
+                self.table.setCurrentItem(item)
+                self.table.scrollToItem(item)
+                self.table.itemWidget(item, 4).setFocus()
+                self._stop_finding(f"{key_label(key)} pressed on the highlighted row: {name}. "
+                                   f"Set its position now.")
+                return
+        self._stop_finding(f"That was {name}, which has no row here (it has no bindings).")
+
+    def _stop_finding(self, message=""):
+        self.timer.stop()
+        if self.reader:
+            self.reader.close()
+            self.reader = None
+        self.find_button.setText("Which one is which? Press a button on it")
+        if message:
+            self.window.status(message)
+
+    def hideEvent(self, event):
+        self._stop_finding()
+        super().hideEvent(event)
 
     def _clean_up(self):
         dialog = CleanupDialog(self, self.window)
@@ -431,11 +523,15 @@ class ModulePage(Page):
         row.addWidget(button("Select all", lambda: self._all(True)))
         row.addWidget(button("Select none", lambda: self._all(False)))
         row.addWidget(button("Reset throttle / collective to defaults", self._reset))
+        row.addWidget(button("Double bindings…", self._doubles))
         row.addStretch()
         self.body.addLayout(row)
-        self.modules = tree(["Module", "Bindings", "Throttle / collective", "After generating"])
-        fix_column(self.modules, 2, 210)
-        fix_column(self.modules, 3, 200)
+        self.warning = hint("", "warning")
+        self.body.addWidget(self.warning)
+        self.modules = tree(["Module", "Bindings", "Throttle / collective", "After generating",
+                             "Double bindings"])
+        fix_column(self.modules, 2, 200)
+        fix_column(self.modules, 3, 180)
         self.modules.itemChanged.connect(self._toggled)
         self.modules.currentItemChanged.connect(lambda item, _: self._details(item))
         self.body.addWidget(self.modules, 3)
@@ -467,6 +563,33 @@ class ModulePage(Page):
             self.modules.setItemWidget(item, 3, combo)
         self.modules.blockSignals(False)
         self.bindings.clear()
+        self._count()
+
+    def _count(self):
+        self.window.refresh_axes()
+        found = [c for c in self.service.double_bindings() if c.serious]
+        theme = self.service.config["theme"]
+        self.marked = {}
+        for index in range(self.modules.topLevelItemCount()):
+            item = self.modules.topLevelItem(index)
+            mine = [c for c in found if c.module == item.data(0, Qt.UserRole).folder]
+            item.setText(4, f"⚠ {len(mine)}" if mine else "none")
+            item.setForeground(4, QColor(colour(theme, "warn" if mine else "muted")))
+            item.setToolTip(4, "\n".join(c.subject for c in mine[:12]))
+        for conflict in found:
+            for where in conflict.inputs:
+                self.marked.setdefault((conflict.module, *where), []).append(conflict.subject)
+        self.warning.setText(
+            f"⚠ {len(found)} double binding(s) in {len({c.module for c in found})} aircraft. "
+            f"Press 'Double bindings…' to see them." if found else "")
+        self.warning.setVisible(bool(found))
+
+    def _doubles(self):
+        item = self.modules.currentItem()
+        DoublesDialog(self, self.window, item.data(0, Qt.UserRole) if item else None).exec()
+        if self.service.scan:
+            self._count()
+            self._details(self.modules.currentItem())
 
     def _toggled(self, item, column):
         if column == 0:
@@ -498,9 +621,15 @@ class ModulePage(Page):
             for binding in sorted(module.bindings[device.key], key=lambda b: key_sort(b.key)):
                 modifiers = "".join(f"{key_label(m) if m.startswith('JOY_') else m} + "
                                     for m in binding.modifiers)
-                QTreeWidgetItem(self.bindings, [label, modifiers + key_label(binding.key),
-                                                binding.action,
-                                                "yours" if binding.source == "user" else "DCS default"])
+                row = QTreeWidgetItem(self.bindings, [
+                    label, modifiers + key_label(binding.key), binding.action,
+                    "yours" if binding.source == "user" else "DCS default"])
+                doubled = getattr(self, "marked", {}).get((module.folder, device.key, binding.key))
+                if doubled:
+                    row.setText(3, f"⚠ double · {row.text(3)}")
+                    for column in range(4):
+                        row.setForeground(column, QColor(colour(self.service.config["theme"], "warn")))
+                        row.setToolTip(column, "Double binding: " + ", ".join(doubled))
 
     def ready(self):
         return "" if self.window.selected_modules() else "Tick at least one module."

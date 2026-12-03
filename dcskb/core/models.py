@@ -51,6 +51,8 @@ class Module:
     kneeboard_id: str               # folder under Saved Games/Kneeboard
     bindings: dict[str, list[Binding]] = field(default_factory=dict)  # device key -> bindings
     warnings: list[str] = field(default_factory=list)
+    # DCS's own camera/UI defaults: left off the pages, but they still fire in game.
+    hidden: dict[str, list[Binding]] = field(default_factory=dict)
 
     def count(self) -> int:
         return sum(len(b) for b in self.bindings.values())

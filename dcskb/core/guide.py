@@ -153,9 +153,18 @@ def _page(spec: PageSet, style: str):
     draw.line((MARGIN, 112, MARGIN + title_face.getlength(title), 112), fill=ink, width=5)
     detail = spec.hardware + (f"  –  {spec.grip}" if spec.grip else "")
     face = font(36, True)
-    detail = fit(detail, face, WIDTH - 2 * MARGIN - 40)
-    draw.rectangle((MARGIN, 134, MARGIN + face.getlength(detail) + 36, 196), outline=ink, width=4)
+    position, badge = "", 0
+    if spec.position:
+        position = fit(spec.position.upper(), font(40, True), 560)
+        badge = int(font(40, True).getlength(position)) + 44
+    detail = fit(detail, face, WIDTH - 2 * MARGIN - 40 - (badge + 20 if badge else 0))
+    end = MARGIN + face.getlength(detail) + 36
+    draw.rectangle((MARGIN, 134, end, 196), outline=ink, width=4)
     draw.text((MARGIN + 18, 165), detail, font=face, fill=ink, anchor="lm")
+    if position:                    # filled: it tells like pages apart at a glance
+        draw.rectangle((end + 20, 134, end + 20 + badge, 196), fill=RED[style])
+        draw.text((end + 20 + badge / 2, 165), position, font=font(40, True),
+                  fill=PAPER[style], anchor="mm")
     return page, draw
 
 

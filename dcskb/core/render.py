@@ -46,6 +46,7 @@ class PageSet:
     panel: dict = field(default_factory=dict)      # custom button box layout
     names: dict = field(default_factory=dict)      # control names for the panel
     views: list = field(default_factory=list)      # [(image path, {key: point}), ...]
+    position: str = ""                             # which of several like controllers
 
 
 @lru_cache(maxsize=64)
@@ -128,8 +129,16 @@ def _header(draw, theme, spec: PageSet, page: int, pages: int) -> int:
     draw.text((WIDTH - MARGIN, 40), f"{page} / {pages}", font=font(44, True),
               fill=theme["on_accent"], anchor="ra")
     detail = spec.hardware + (f"   •   Grip: {spec.grip}" if spec.grip else "")
-    draw.text((MARGIN, 114), fit(detail, font(34), WIDTH - 2 * MARGIN),
-              font=font(34), fill=theme["on_accent"])
+    room = WIDTH - 2 * MARGIN
+    if spec.position:               # large and boxed: it tells like pages apart at a glance
+        face = font(40, True)
+        text = fit(spec.position.upper(), face, 560)
+        wide = int(face.getlength(text)) + 40
+        left = WIDTH - MARGIN - wide
+        draw.rounded_rectangle((left, 104, WIDTH - MARGIN, 164), 10, fill=theme["on_accent"])
+        draw.text((left + wide / 2, 134), text, font=face, fill=theme["accent"], anchor="mm")
+        room -= wide + 24
+    draw.text((MARGIN, 114), fit(detail, font(34), room), font=font(34), fill=theme["on_accent"])
     return 196
 
 

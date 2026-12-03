@@ -8,7 +8,7 @@ import shutil
 import time
 from pathlib import Path
 
-from .detect import desktop_dir
+from .detect import desktop_dir, documents_dir
 
 SCHEMA = 1
 
@@ -28,6 +28,9 @@ DEFAULTS: dict = {
     "excluded_devices": [],      # device keys the user unticked
     "included_devices": [],      # device keys the user force-ticked
     "custom_names": {},          # device key -> label
+    "positions": {},             # device key -> where it sits ("Left", "Bottom", ...)
+    "intended_doubles": [],      # double bindings the player marked as on purpose
+    "backup_dir": "",            # bindings backups; empty = Documents
     "has_collective": None,      # None = not answered yet (use what is detected)
     "left_hand": {},             # module folder -> "throttle"/"collective"/"both" if chosen
     "remember_session": False,   # set after a successful scan: reread at next start
@@ -106,6 +109,10 @@ class Config:
     @property
     def reminder_dir(self) -> Path:
         return Path(self.data["reminder_dir"]) if self.data["reminder_dir"] else desktop_dir()
+
+    @property
+    def backup_dir(self) -> Path:
+        return Path(self.data["backup_dir"]) if self.data["backup_dir"]             else documents_dir() / "DCS-Bindings Backups"
 
     @property
     def output_dir(self) -> Path:

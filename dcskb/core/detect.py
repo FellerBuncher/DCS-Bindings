@@ -48,6 +48,12 @@ def desktop_dir() -> Path:
         or Path(os.path.expanduser("~")) / "Desktop"
 
 
+def documents_dir() -> Path:
+    # FOLDERID_Documents {FDD39AD0-238F-46AF-ADB4-6C85480369C7}
+    return _known_folder(0xFDD39AD0, 0x238F, 0x46AF,
+                         (0xAD, 0xB4, 0x6C, 0x85, 0x48, 0x03, 0x69, 0xC7))         or Path(os.path.expanduser("~")) / "Documents"
+
+
 def registry_install_dir(subkey: str) -> Path | None:
     if sys.platform != "win32":
         return None

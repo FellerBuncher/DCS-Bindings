@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
-from . import boxshare, detect, gripmap, installer, reminder, schematics
+from . import backup, boxshare, conflicts, detect, gripmap, installer, reminder, schematics
 from .hardware import NO_GRIP, HardwareDatabase, Item
 from .images import ImageStore, quality
 from .models import DcsInstallation, Device, Module, ScanResult
@@ -26,6 +26,12 @@ MANIFEST = "generated.json"
 # What the left hand flies with in an aircraft.
 LEFT_HAND = {"both": "Throttle + collective", "throttle": "Throttle", "collective": "Collective"}
 GRIP_FILE = "GripAssignments.txt"
+# Where one of several like controllers sits (MFD frames, panels, ...). Free text is allowed.
+POSITIONS = ("Left", "Right", "Center", "Top", "Bottom", "Inner left", "Outer left",
+             "Inner right", "Outer right", "Top left", "Top right", "Bottom left", "Bottom right")
+_ACROSS = ("outer left", "left", "inner left", "top left", "bottom left", "top", "center",
+           "bottom", "top right", "bottom right", "inner right", "right", "outer right")
+POSITION_LENGTH = 24
 
 
 @dataclass
@@ -41,6 +47,7 @@ class Profile:
     layout: str
     kind: str
     search_item: Item = field(default_factory=lambda: Item("", ""))
+    position: str = ""           # "Left", "Bottom", ... for this particular device
 
 
 @dataclass
@@ -62,6 +69,7 @@ class KneeboardService:
         self.images = ImageStore(self.config)
         self.installations: list[DcsInstallation] = []
         self.scan: ScanResult | None = None
+        self.axes: dict[str, set] = {}       # controller GUID -> axes the hardware has
 
     # -- detection -------------------------------------------------------------
     def detect(self) -> list[DcsInstallation]:
@@ -104,15 +112,98 @@ class KneeboardService:
             self.config["hardware_overrides"].pop(device_key, None)
         self.config.save()
 
-    def device_label(self, device: Device) -> str:
+    def _base_label(self, device: Device) -> str:
         custom = self.config["custom_names"].get(device.key)
         if custom:
             return custom
         component = self.component_for(device)
-        label = component.full_name if component else " ".join(device.name.split())
-        twins = [d for d in (self.scan.devices.values() if self.scan else [])
-                 if d.name == device.name and not d.stale]
-        return f"{label} [{device.short_guid}]" if len(twins) > 1 else label
+        return component.full_name if component else " ".join(device.name.split())
+
+    def device_name(self, device: Device) -> str:
+        """The label without the position; with the ID when nothing else tells twins apart."""
+        label, position = self._base_label(device), self.position(device)
+        others = self.scan.devices.values() if self.scan else []
+        alike = any(d.key != device.key and not d.stale and self._base_label(d) == label
+                    and self.position(d).lower() == position.lower() for d in others)
+        return f"{label} [{device.short_guid}]" if alike else label
+
+    def device_label(self, device: Device) -> str:
+        position = self.position(device)
+        return f"{self.device_name(device)} – {position}" if position \
+            else self.device_name(device)
+
+    # -- where each controller sits ------------------------------------------------
+    def position(self, device: Device) -> str:
+        return str(self.config["positions"].get(device.key, ""))
+
+    def set_position(self, device_key: str, text: str) -> None:
+        text = " ".join(text.split())[:POSITION_LENGTH].strip()
+        text = next((p for p in POSITIONS if p.lower() == text.lower()), text)
+        if text:
+            self.config["positions"][device_key] = text
+        else:
+            self.config["positions"].pop(device_key, None)
+        self.config.save()
+
+    def position_clashes(self) -> list[str]:
+        """Like controllers given the same position."""
+        taken: dict[tuple, int] = {}
+        for device in (self.scan.devices.values() if self.scan else []):
+            if not device.stale and self.position(device):
+                key = (self._base_label(device), self.position(device))
+                taken[key] = taken.get(key, 0) + 1
+        return [f"{count} × {label} are set to '{position}'."
+                for (label, position), count in taken.items() if count > 1]
+
+    # -- double bindings -------------------------------------------------------------
+    def _controller(self, device: Device) -> conflicts.Controller:
+        component = self.component_for(device)
+        return conflicts.Controller(
+            device.key, self.device_label(device), self.axes.get(device.guid.lower()),
+            component is not None and component.kind in ("mfd", "ufc", "button_box"))
+
+    def unchecked_controllers(self) -> list[str]:
+        """Unplugged controllers: DCS ignores their bindings for now, so they are not checked."""
+        devices = self.scan.devices.values() if self.scan else []
+        return sorted(self.device_label(d) for d in devices
+                      if d.connected is False and not d.stale)
+
+    def double_bindings(self, modules: list[Module] | None = None) -> list[conflicts.Conflict]:
+        if not self.scan:
+            return []
+        intended = set(self.config["intended_doubles"])
+        result = []
+        for module in self.scan.modules if modules is None else modules:
+            active = [d for k in module.bindings if (d := self.scan.devices[k]).connected
+                      is not False and not d.stale]
+            found = conflicts.find(module, [self._controller(d) for d in active],
+                                   self.scan.installation.input_dir)
+            for conflict in found:
+                conflict.intended = conflict.ident in intended
+            result += found
+        return result
+
+    def set_intended(self, conflict: conflicts.Conflict, intended: bool) -> None:
+        values = [v for v in self.config["intended_doubles"] if v != conflict.ident]
+        self.config["intended_doubles"] = values + [conflict.ident] if intended else values
+        conflict.intended = intended
+        self.config.save()
+
+    # -- backups of DCS's controls ---------------------------------------------------
+    def backups(self) -> list[backup.Backup]:
+        return backup.backups(self.config.backup_dir)
+
+    def back_up(self, note: str = "") -> backup.Backup:
+        installation = self.current_installation()
+        if not installation:
+            raise ValueError("no DCS installation has been chosen")
+        return backup.create(installation, self.config.backup_dir, note)
+
+    def restore_backup(self, source: backup.Backup, folders: set[str], remove_added: bool = False):
+        installation = self.current_installation()
+        if not installation:
+            raise ValueError("no DCS installation has been chosen")
+        return backup.restore(installation, source, folders, self.config.backup_dir, remove_added)
 
     def is_included(self, device: Device) -> bool:
         if device.key in self.config["excluded_devices"]:
@@ -203,7 +294,11 @@ class KneeboardService:
         def order(device):
             component = self.component_for(device)
             kind = component.kind if component else "other"
-            return (KIND_ORDER.index(kind) if kind in KIND_ORDER else 99, device.name, device.guid)
+            position = self.position(device).lower()
+            across = _ACROSS.index(position) if position in _ACROSS \
+                else len(_ACROSS) + (not position)
+            return (KIND_ORDER.index(kind) if kind in KIND_ORDER else 99, across,
+                    device.name, device.guid)
 
         return sorted(devices, key=order)
 
@@ -470,7 +565,7 @@ class KneeboardService:
     def profile(self, module: Module, device: Device) -> Profile:
         component = self.component_for(device)
         grip = self.hardware.grips.get(self.grip_id(module, device))
-        label = self.device_label(device)
+        label = self.device_name(device)
         native = grip is not None and component is not None and grip.id == component.native_grip
 
         controls: dict[str, str] = {}
@@ -502,7 +597,7 @@ class KneeboardService:
                     controls.update(gripmap.translate(names, mapping))
         controls.update(self.config["control_names"].get(callout_id, {}))
         return Profile(device, component, grip, label, image_id, callout_id, controls, layout,
-                       component.kind if component else "other", search)
+                       component.kind if component else "other", search, self.position(device))
 
     def profiles(self, modules: list[Module]) -> list[Profile]:
         """One profile per distinct image/callout combination across modules."""
@@ -587,7 +682,8 @@ class KneeboardService:
         return PageSet(
             panel=panel, names=profile.controls, views=self.views(profile), aircraft=module.name, hardware=profile.hardware_name,
             grip=profile.grip.name if profile.grip else "",
-            rows=list(rows.values()), image=photo, hotspots=points, layout=profile.layout)
+            rows=list(rows.values()), image=photo, hotspots=points, layout=profile.layout,
+            position=profile.position)
 
     # -- generation ----------------------------------------------------------------
     def generate(self, modules: list[Module], log: Log = print,
@@ -621,14 +717,16 @@ class KneeboardService:
                 done += 1
                 try:
                     spec = self.page_set(module, device)
-                    fingerprint = (spec.hardware.split(" [")[0], spec.grip, tuple(
+                    fingerprint = (spec.hardware.split(" [")[0], spec.position, spec.grip, tuple(
                         sorted((r.key, tuple(sorted(r.actions))) for r in spec.rows)))
                     if fingerprint in seen:
                         log(f"{module.name}: {spec.hardware} duplicates another entry - skipped")
                         continue
                     seen.add(fingerprint)
                     pages = render_pages(spec, self.config["page_style"], self.config["page_layout"])
-                    base = f"DCSKB_{slug(module.name)}_{len(seen):02d}_{slug(spec.hardware)}"
+                    title = f"{spec.hardware} – {spec.position}" if spec.position \
+                        else spec.hardware
+                    base = f"DCSKB_{slug(module.name)}_{len(seen):02d}_{slug(title)}"
                     for number, page in enumerate(pages, 1):
                         path = folder / f"{base}_p{number}.png"
                         if path.exists():           # not ours (not removed above)
@@ -638,10 +736,10 @@ class KneeboardService:
                         # Tell controllers of the same model apart by their DCS name.
                         # (first, so that it stays visible in a narrow list)
                         which = f"{' '.join(device.name.split())} · " \
-                            if names.count(spec.hardware) > 1 else ""
-                        result.labels.append(f"{number}/{len(pages)}  {which}{spec.hardware}")
+                            if names.count(title) > 1 else ""
+                        result.labels.append(f"{number}/{len(pages)}  {which}{title}")
                         result.keys.append(f"{device.key}|{number}")
-                    log(f"{module.name}: {spec.hardware} - {len(pages)} page(s)")
+                    log(f"{module.name}: {title} - {len(pages)} page(s)")
                 except Exception as exc:  # one bad device must not stop the batch
                     log(f"ERROR {module.name} / {device.name}: {exc}")
             manifest[module.folder] = [p.relative_to(root).as_posix() for p in result.files]

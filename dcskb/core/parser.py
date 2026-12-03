@@ -76,16 +76,18 @@ def apply_diff(commands: list[dict], diff: dict | None, user: bool = True) -> li
     return commands
 
 
-def _to_bindings(commands: list[dict], is_axis: bool, has_defaults: bool) -> list[Binding]:
+def _to_bindings(commands: list[dict], is_axis: bool, has_defaults: bool,
+                 hidden: list[Binding] | None = None) -> list[Binding]:
     bindings = []
     for command in commands:
         for combo in command["combos"]:
             if not combo["key"].startswith("JOY_"):
                 continue
             user = combo.get("user", not has_defaults)
-            if not user and command["category"].lower().startswith(_NOISE_CATEGORIES):
+            noise = not user and command["category"].lower().startswith(_NOISE_CATEGORIES)
+            if noise and hidden is None:
                 continue
-            bindings.append(Binding(
+            (hidden if noise else bindings).append(Binding(
                 key=combo["key"],
                 action=normalize_action(command["name"]),
                 category=command["category"],
@@ -228,8 +230,9 @@ class Scanner:
                     apply_diff(target, template.get(section), user=False)
             apply_diff(keys_cmds, diff.get("keyDiffs"))
             apply_diff(axis_cmds, diff.get("axisDiffs"))
-            bindings = (_to_bindings(keys_cmds, False, has_defaults)
-                        + _to_bindings(axis_cmds, True, has_defaults))
+            hidden: list[Binding] = []
+            bindings = (_to_bindings(keys_cmds, False, has_defaults, hidden)
+                        + _to_bindings(axis_cmds, True, has_defaults, hidden))
             if not bindings:
                 continue
             # A disconnected device only matters if the player bound something to it.
@@ -239,6 +242,7 @@ class Scanner:
             if is_connected is False and not any(b.source == "user" and not b.is_axis for b in bindings):
                 continue
             module.bindings[key] = bindings
+            module.hidden[key] = hidden
             device = result.devices.setdefault(key, Device(
                 key, template_name(key).strip(), guid[1] if guid else "", is_connected))
             if key in user_files:

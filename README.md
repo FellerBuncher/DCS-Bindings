@@ -21,7 +21,8 @@ Double-click `run.bat`. On a new machine it creates `.venv` and installs `requir
 
 1. **Welcome** - optionally choose a header logo.
 2. **DCS Detection** - press *Read bindings*.
-3. **Hardware Detection** - confirm each controller; pick a match for unrecognised ones.
+3. **Hardware Detection** - confirm each controller; pick a match for unrecognised ones, and set
+   a *Position* for like devices.
    *Connected* is what Windows reports now. Bindings left under an earlier ID of a controller are
    hidden as old entries (tick *Show old entries* to see them).
 4. **Your Setup** - say whether you have a collective.
@@ -43,6 +44,34 @@ still have binding files. Old IDs are pre-ticked; merely unplugged devices are n
 to `Saved Games\DCS\DCS-Bindings-Backups`, never deleted, and **Restore this cleanup** puts them
 back. Where the plugged-in controller of the same name has no file for an aircraft, the old one can
 be copied to it first. DCS must be closed.
+
+## Positions of like controllers
+
+Next to *Recognised as*, *Position* says where a controller sits: Left, Right, Center, Top, Bottom,
+Inner/Outer left or right, a corner, or any text you type. It is printed large on that device's
+kneeboard pages, used in file names and lists, and sets the page order from left to right. Not sure
+which row is which? Press **Which one is which?** and then a button on the device.
+
+## Backing up and restoring bindings
+
+**Back up / restore bindings** (top right) zips DCS's whole `Config\Input` folder into
+`Documents\DCS-Bindings Backups`. To restore, pick a backup and tick the aircraft; each shows how it
+differs from now. DCS must be closed. The present state is backed up automatically first, so a
+restore can be undone. Files made after the backup are kept unless you ask to remove them.
+
+## Double bindings
+
+After reading the bindings the app warns about:
+
+- one axis function driven by several axes (often DCS's own default pitch or roll on a panel);
+- one button or axis with several functions;
+- a modifier button that also has a function of its own;
+- optionally, one function on several buttons (usually on purpose).
+
+**Module Review** shows the count per aircraft and highlights the rows; **Double bindings…** lists
+them, saves the list as text and lets you mark one as on purpose. The app does not change your
+bindings: clear them in DCS. Plugged-in controllers are asked which axes they really have, so DCS
+defaults on non-existing axes are ignored. Unplugged controllers are not checked.
 
 ## What is remembered
 
