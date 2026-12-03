@@ -1,0 +1,26 @@
+# Changelog
+
+## 1.0.0 - 2026-12-03
+
+First release.
+
+### Kneeboards
+- Reads the controller bindings of the installed DCS modules, including DCS's default bindings;
+  keyboard and mouse are left out.
+- Kneeboard pages per aircraft and device: labelled drawing or table, day or night.
+- Install into `Saved Games\DCS\Kneeboard`, per aircraft and page; nothing is overwritten without
+  a choice.
+- Desktop PDF listing which grips to use for each module, planes and helicopters apart.
+
+### Hardware
+- 129 controllers and grips, most with picture links; search or upload your own pictures and place
+  callouts on them.
+- Grip choice per aircraft, owned grips, throttle and/or collective per module.
+- Positions for like devices (Left, Right, Bottom, ...), printed on their pages.
+- DCS-ButtonBox: build your own button box by clicking a spot and pressing the button; export and
+  import boxes.
+
+### Looking after your bindings
+- Back up DCS's controls folder and restore it per aircraft.
+- Warnings for double bindings.
+- Clean up files left behind by old controller IDs.

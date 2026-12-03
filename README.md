@@ -3,9 +3,15 @@
 Windows desktop app that turns your DCS World controller bindings into kneeboard pages, one set per
 aircraft, and optionally installs them into `Saved Games\DCS\Kneeboard`.
 
+## Download
+
+Take `DCS-Bindings.exe` (and, to build button boxes separately, `DCS-ButtonBox.exe`) from the
+latest [release](https://github.com/FellerBuncher/DCS-Bindings/releases/latest). Needs 64-bit
+Windows 10 or 11. Changes per version are in [CHANGELOG.md](CHANGELOG.md).
+
 ## Single .exe
 
-`dist\DCS-Bindings.exe` runs on its own, without Python. Copy it anywhere; settings stay
+`DCS-Bindings.exe` runs on its own, without Python. Copy it anywhere; settings stay
 in `%APPDATA%\DCSKneeboardGenerator`. The first seconds of each start are spent unpacking. The file
 is not code-signed, so Windows SmartScreen or antivirus may warn on another PC.
 
@@ -131,6 +137,13 @@ reads controllers; it does not take them away from DCS.
   on the Hardware Detection step.
 - DCS.openbeta detection and multiple installations are covered by code, not tested on a real
   Open Beta install.
+
+## Third-party components
+
+The exes contain Python, [Qt for Python (PySide6)](https://doc.qt.io/qtforpython-6/) under the
+LGPLv3, Pillow, OpenCV, NumPy, Requests, Beautiful Soup, Lupa (with Lua) and the PyInstaller
+bootloader, each under its own licence. No product photos are included. DCS World and the hardware
+names belong to their owners; this tool is not affiliated with them.
 
 ## Tests
 
