@@ -112,7 +112,8 @@ a base's own extra buttons are not carried between grips.
 A separate program, `dist\DCS-ButtonBox.exe` (or *New button box* on **Hardware Detection**, which
 opens it too).
 
-1. Pick **Button**, **Knob**, **2-pos switch** or **3-pos switch** and click where it sits.
+1. Pick **Button**, **Knob**, **Dial** (a 3 to 6 position selector; set *Positions*), **Slider**
+   (set *Direction*), **2-pos switch** or **3-pos switch** and click where it sits.
 2. The tool asks for each thing it can send (switch up, down, middle; knob left, right, push).
    Do it on your box; *Skip* the ones that send nothing. A knob or slider that moves an axis is
    recognised by itself. The first press also picks the device.
@@ -120,7 +121,7 @@ opens it too).
    next one. Press *Save button box*.
 
 Drag with **Square**, **Rectangle** or **Circle** to draw frames and outlines, with a caption if you
-like. **Select / move** drags and resizes; arrow keys nudge, Ctrl+D duplicates, *Delete* removes,
+like; *Corners* sets how round squares and rectangles are. **Select / move** drags and resizes; arrow keys nudge, Ctrl+D duplicates, *Delete* removes,
 Ctrl+Z undoes. Untick *Ask me to press…* to draw the whole panel first and wire it afterwards with
 *Press all*. The drawing is what appears on the kneeboard pages.
 

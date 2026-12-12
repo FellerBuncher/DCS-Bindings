@@ -36,7 +36,8 @@ TOOLS = ((SELECT, "Select / move"), *((t, panel.TYPE_NAMES[t]) for t in panel.TY
 UNDO_LIMIT = 100
 ASK = {"press": "press it", "left": "turn it LEFT", "right": "turn it RIGHT",
        "axis": "turn it", "up": "flip it UP", "down": "flip it DOWN",
-       "mid": "put it back in the MIDDLE"}
+       "mid": "put it back in the MIDDLE",
+       **{f"p{n}": f"turn it to position {n}" for n in range(1, 7)}}
 
 
 class ButtonBoxTool(QMainWindow):
@@ -50,6 +51,9 @@ class ButtonBoxTool(QMainWindow):
         self.detector = PressDetector()
         self.waiting = False
         self.queue: list[str] = []               # inputs still to ask for on this control
+        # settings for what is drawn next
+        self.defaults = {"corner": panel.DEFAULT_CORNER, "positions": panel.POSITIONS[0],
+                         "horizontal": False}
         self._flash_until = 0.0
         self.setWindowTitle(f"{TOOL_NAME} {__version__}")
         self.setWindowIcon(QIcon(str(DATA / "app.ico")))
@@ -108,6 +112,20 @@ class ButtonBoxTool(QMainWindow):
 
         options = QHBoxLayout()
         layout.addLayout(options)
+        self.settings: dict[str, tuple] = {}     # name -> (label, choice box)
+        for name, title, choices in (
+                ("corner", "Corners", list(enumerate(panel.CORNER_NAMES))),
+                ("positions", "Positions", [(n, f"{n} positions") for n in panel.POSITIONS]),
+                ("horizontal", "Direction", [(False, "Vertical"), (True, "Horizontal")])):
+            caption, choice = QLabel(title), QComboBox()
+            for value, text in choices:
+                choice.addItem(text, value)
+            choice.setMinimumWidth(150)
+            choice.activated.connect(
+                lambda _, n=name, c=choice: self.set_option(n, c.currentData()))
+            options.addWidget(caption)
+            options.addWidget(choice)
+            self.settings[name] = (caption, choice)
         self.ask = QCheckBox("Ask me to press a control as soon as I place it")
         self.ask.setChecked(True)
         options.addWidget(self.ask)
@@ -402,15 +420,69 @@ class ButtonBoxTool(QMainWindow):
         for choice in self.tool_group.buttons():
             choice.setChecked(choice.property("tool") == tool)
         self.board.set_tool(tool)
+        if tool != SELECT:                       # the settings shown now belong to the tool
+            self.selected, self.slot = -1, ""
+        self._update()
+
+    def set_option(self, name: str, value):
+        """A setting of the selected object, and of the next one drawn."""
+        self.defaults[name] = value
+        self.board.corner = self.defaults["corner"]
+        item = self.current()
+        if not item or name not in self._options_for(item["type"]):
+            return
+        self.cancel()
+        if name == "horizontal":
+            if panel.horizontal(item) == value:
+                return
+            self._remember()
+            width, height = item["w"] * panel.SIZE[0], item["h"] * panel.SIZE[1]
+            item.update(w=round(min(1.0, height / panel.SIZE[0]), 4),
+                        h=round(min(1.0, width / panel.SIZE[1]), 4))
+        elif item.get(name) != value:
+            self._remember()
+            item[name] = value
+            if name == "positions":              # inputs of positions that are gone
+                for slot in [s for s in item["inputs"] if s not in panel.slots(item)]:
+                    key = item["inputs"].pop(slot)
+                    self.names.pop(key, None)
+                    self.photo_points.pop(key, None)
+                if self.slot not in panel.slots(item):
+                    self.slot = next(iter(item["inputs"]), panel.slots(item)[0])
+        self._changed()
+
+    @staticmethod
+    def _options_for(kind: str) -> tuple[str, ...]:
+        return {"square": ("corner",), "rect": ("corner",), "dial": ("positions",),
+                "slider": ("horizontal",)}.get(kind, ())
+
+    def _show_options(self):
+        """Offer the settings of the selected object, else of the tool in hand."""
+        item = self.current()
+        wanted = self._options_for(item["type"] if item else self.board.tool)
+        for name, (caption, choice) in self.settings.items():
+            value = self.defaults[name]
+            if item and name in wanted:
+                value = panel.horizontal(item) if name == "horizontal" else item[name]
+            choice.setCurrentIndex(choice.findData(value))
+            caption.setVisible(name in wanted)
+            choice.setVisible(name in wanted)
+
+    def _new_object(self, kind: str, x: float, y: float, w=None, h=None) -> dict:
+        if kind == "slider" and self.defaults["horizontal"] and w is None:
+            width, height = panel.DEFAULT_SIZE[kind]
+            w, h = height / panel.SIZE[0], width / panel.SIZE[1]
+        return panel.make(kind, x, y, w, h, corner=self.defaults["corner"],
+                          positions=self.defaults["positions"])
 
     def add_object(self, kind: str, x: float, y: float, w=None, h=None):
         self.cancel()
         self._remember()
-        self.objects.append(panel.make(kind, x, y, w, h))
+        self.objects.append(self._new_object(kind, x, y, w, h))
         self.selected, self.slot = len(self.objects) - 1, ""
         self.dirty = True
         if kind in panel.CONTROL_TYPES:
-            self.slot = panel.SLOTS[kind][0]
+            self.slot = panel.slots(self.current())[0]
             if self.ask.isChecked():
                 self.wire_selected()
                 return
@@ -430,7 +502,7 @@ class ButtonBoxTool(QMainWindow):
             return
         self._remember()
         kind = self.board.tool if self.board.tool in panel.CONTROL_TYPES else "button"
-        self.objects.append(panel.make(kind, x, y))
+        self.objects.append(self._new_object(kind, x, y))
         self.selected, self.spot = len(self.objects) - 1, (x, y)
         self.dirty = True
         self.wire_selected()
@@ -440,8 +512,7 @@ class ButtonBoxTool(QMainWindow):
         if 0 <= index < len(self.objects):
             item = self.objects[index]
             self.selected = index
-            self.slot = slot or next(iter(item["inputs"]),
-                                     next(iter(panel.SLOTS.get(item["type"], ())), ""))
+            self.slot = slot or next(iter(item["inputs"]), next(iter(panel.slots(item)), ""))
         else:
             self.selected, self.slot = -1, ""
         self.spot = None
@@ -452,15 +523,18 @@ class ButtonBoxTool(QMainWindow):
     def wire_selected(self):
         item = self.current()
         if not item or item["type"] not in panel.CONTROL_TYPES:
-            self._say("Select a button, knob or switch first.", "info")
+            self._say("Select a control first.", "info")
             return
         self.cancel(keep=True)
-        self.queue = [s for s in panel.SLOTS[item["type"]] if s != "axis"]
+        self.queue = [s for s in panel.slots(item)
+                      if not (s == "axis" and item["type"] == "knob")]
+        if item["type"] == "dial":       # it rests on 1 at the start, so ask for that one last
+            self.queue = self.queue[1:] + self.queue[:1]
         self._next()
 
     def press_again(self):
         if not self.current() or not self.slot:
-            self._say("Select a button, knob or switch first.", "info")
+            self._say("Select a control first.", "info")
             return
         self.cancel(keep=True)
         self.queue = [self.slot]
@@ -483,7 +557,7 @@ class ButtonBoxTool(QMainWindow):
                 item["inputs"].get(self.slot), (item["x"], item["y"]))
         else:                                   # show where this input will sit
             self.board.pending = panel.slot_point(
-                {**item, "inputs": dict.fromkeys(panel.SLOTS[item["type"]])}, self.slot)
+                {**item, "inputs": dict.fromkeys(panel.slots(item))}, self.slot)
         self.detector.reset()
         if self.reader:                      # note what is already held, right now
             states = self.reader.read()
@@ -494,6 +568,10 @@ class ButtonBoxTool(QMainWindow):
         verb = ASK[self.slot]
         if item["type"] == "knob" and self.slot == "press":
             verb = "push the knob in"
+        elif item["type"] == "slider":
+            verb = "move the slider"
+        elif self.slot == "p2" and len(self.queue) == item["positions"] - 1:
+            verb = "start with the dial on position 1, then turn it to position 2"
         more = f"  {len(self.queue)} more after this." if self.queue else ""
         who = "" if self.device_id else " (this also tells which device your box is)"
         self._say(f"{panel.TYPE_NAMES[item['type']]}: {verb}{who} …   "
@@ -539,7 +617,7 @@ class ButtonBoxTool(QMainWindow):
         """Give the selected input this button or axis."""
         item = self.current()
         if not item or item["type"] not in panel.CONTROL_TYPES or not self.slot:
-            self._say("Select a button, knob or switch first.", "info")
+            self._say("Select a control first.", "info")
             return
         if self.owner(key)[0] >= 0 and self.owner(key) != (self.selected, self.slot):
             self._say(f"{key_label(key)} is already used by another control.", "warn")
@@ -583,10 +661,11 @@ class ButtonBoxTool(QMainWindow):
         self._remember()
         wired = list(item["inputs"].values())
         item["type"] = kind
+        panel.configure(item, self.defaults["corner"], self.defaults["positions"])
         if kind in panel.CONTROL_TYPES:
             width, height = panel.DEFAULT_SIZE[kind]
             item.update(w=round(width / panel.SIZE[0], 4), h=round(height / panel.SIZE[1], 4))
-        slots = [s for s in panel.SLOTS.get(kind, ()) if s != "axis"]
+        slots = [s for s in panel.slots(item) if not (s == "axis" and kind == "knob")]
         item["inputs"] = dict(zip(slots, wired))
         for key in wired[len(slots):]:                   # no room left for these
             self.names.pop(key, None)
@@ -664,7 +743,7 @@ class ButtonBoxTool(QMainWindow):
         twin["x"] = round(item["x"] + shift if item["x"] + shift < 1 else item["x"] - shift, 4)
         self.objects.append(twin)
         self.selected = len(self.objects) - 1
-        self.slot = next(iter(panel.SLOTS.get(twin["type"], ())), "")
+        self.slot = next(iter(panel.slots(twin)), "")
         self._changed()
 
     def delete_selected(self):
@@ -732,9 +811,10 @@ class ButtonBoxTool(QMainWindow):
                 continue
             counts[kind] = counts.get(kind, 0) + 1
             title = item["text"] or f"{panel.TYPE_NAMES[kind]} {counts[kind]}"
-            for slot in panel.SLOTS[kind]:
+            for slot in panel.slots(item):
                 key = item["inputs"].get(slot, "")
-                if not key and slot == "axis" and (index, slot) != (self.selected, self.slot):
+                if not key and slot == "axis" and kind == "knob" \
+                        and (index, slot) != (self.selected, self.slot):
                     continue
                 row = self.table.rowCount()
                 self.table.insertRow(row)
@@ -772,6 +852,7 @@ class ButtonBoxTool(QMainWindow):
             return
         self._fill_table()
         self._redraw()
+        self._show_options()
         item = self.current()
         control = bool(item) and item["type"] in panel.CONTROL_TYPES
         self.kind.clear()
@@ -806,7 +887,7 @@ class ButtonBoxTool(QMainWindow):
         self.device_label.setText(text)
         if not self.waiting and not item:
             self._say("Click a control's place on your photo, then press it." if self.photo else
-                      "Pick a button, knob or switch, click where it sits, then press it. "
+                      "Pick a control, click where it sits, then press it on your box. "
                       "Drag to draw squares, rectangles and circles.", "info")
 
     # -- save and share ----------------------------------------------------------

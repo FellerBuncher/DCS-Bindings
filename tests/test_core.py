@@ -967,3 +967,33 @@ def test_drawn_box_is_saved_shared_and_rendered(tmp_path):
     assert set(spots) == {"JOY_BTN1", "JOY_BTN2"}
     plain, _ = schematics.custom_panel(item.panel, {}, drawing=[knob])
     assert image.tobytes() != plain.tobytes()                             # the frame is drawn
+
+
+def test_dials_sliders_and_corners():
+    dial = panel.make("dial", 0.5, 0.5, positions=5)
+    assert panel.slots(dial) == ("p1", "p2", "p3", "p4", "p5")
+    dial.update(text="Mode", inputs={s: f"JOY_BTN{n}" for n, s in enumerate(panel.slots(dial), 1)})
+    spots = panel.spots([dial])
+    xs = [spots[f"JOY_BTN{n}"][0] for n in range(1, 6)]
+    assert xs[0] < 0.5 < xs[-1] and len({tuple(s[:2]) for s in spots.values()}) == 5
+    assert panel.input_name(dial, "p4") == "Mode Pos 4"
+    assert panel.clean([dial]) == [dial]
+    fewer = panel.clean([{**dial, "positions": 3}])[0]
+    assert list(fewer["inputs"]) == ["p1", "p2", "p3"]
+    assert panel.clean([{**dial, "positions": 40}])[0]["positions"] == 3
+
+    frame = panel.make("rect", 0.5, 0.5, 0.6, 0.4, corner=0)
+    assert panel.clean([frame])[0]["corner"] == 0
+    assert panel.clean([{**frame, "corner": "x"}])[0]["corner"] == panel.DEFAULT_CORNER
+    sharp, _ = schematics.custom_panel({}, {}, drawing=[frame])
+    round_, _ = schematics.custom_panel({}, {}, drawing=[{**frame, "corner": 3}])
+    assert sharp.tobytes() != round_.tobytes()
+
+    slider = panel.make("slider", 0.5, 0.5)
+    slider["inputs"] = {"axis": "JOY_Z"}
+    assert not panel.horizontal(slider) and panel.spots([slider])["JOY_Z"] == [0.5, 0.5, "rotary"]
+    schematics.custom_panel(panel.spots([slider]), {}, drawing=[slider])
+
+    rows = [Row(f"JOY_BTN{n}", f"Mode Pos {n}", [f"Setting {n}"]) for n in (3, 1, 2)]
+    labels = build_labels(rows, {f"JOY_BTN{n}": [0.5, 0.5] for n in (1, 2, 3)})
+    assert [(l.title, [p for p, _ in l.lines]) for l in labels] == [("Mode", ["1", "2", "3"])]

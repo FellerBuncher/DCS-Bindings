@@ -121,7 +121,8 @@ def _shape(draw, item: dict, line, text, face) -> None:
     if item["type"] == "circle":
         draw.ellipse((left, top, right, bottom), outline=line, width=4)
     else:
-        draw.rounded_rectangle((left, top, right, bottom), 10, outline=line, width=4)
+        radius = min(panel_drawing.CORNERS[item["corner"]], (right - left) / 2, (bottom - top) / 2)
+        draw.rounded_rectangle((left, top, right, bottom), radius, outline=line, width=4)
     if item["text"]:                                     # a caption just inside the top edge
         draw.text(((left + right) / 2, top + 22), fit(item["text"], face, right - left - 16),
                   font=face, fill=text, anchor="mm")
@@ -147,6 +148,32 @@ def _control(draw, item: dict, names: dict, line, fill, text, face) -> None:
             dx, dy = math.cos(angle), math.sin(angle)
             draw.line((cx + dx * r * 1.14, cy + dy * r * 1.14,
                        cx + dx * r * 1.36, cy + dy * r * 1.36), fill=line, width=4)
+    elif kind == "dial":                                 # a selector with numbered positions
+        r = min(w, h) * .27
+        draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=fill, outline=line, width=5)
+        for index in range(item["positions"]):
+            angle = panel_drawing.dial_angle(index, item["positions"])
+            dx, dy = math.cos(angle), math.sin(angle)
+            draw.line((cx + dx * r * 1.08, cy + dy * r * 1.08,
+                       cx + dx * r * 1.28, cy + dy * r * 1.28), fill=line, width=4)
+            draw.text((cx + dx * w * .45, cy + dy * h * .45), str(index + 1), font=face,
+                      fill=text, anchor="mm")
+            if index == 0:                               # the pointer rests on position 1
+                draw.line((cx, cy, cx + dx * r * .95, cy + dy * r * .95), fill=line, width=8)
+    elif kind == "slider":
+        flat = panel_drawing.horizontal(item)
+        draw.rounded_rectangle((left, top, right, bottom), min(w, h) * .25, outline=line, width=4)
+        length, across = (w, h) if flat else (h, w)
+
+        def at(along, side):                             # along the track / across it
+            return (left + along, cy + side) if flat else (cx + side, top + along)
+
+        draw.line((at(length * .1, 0), at(length * .9, 0)), fill=line, width=7)
+        for step in range(5):
+            along = length * (.1 + .2 * step)
+            draw.line((at(along, across * .2), at(along, across * .34)), fill=line, width=3)
+        first, second = at(length * .28 - 11, -across * .34), at(length * .28 + 11, across * .34)
+        draw.rounded_rectangle((*map(min, first, second), *map(max, first, second)), 6, fill=line)
     else:                                                # a lever in a slotted plate
         draw.rounded_rectangle((left, top, right, bottom), min(w, h) * .3, outline=line, width=4)
         slot = w * .11

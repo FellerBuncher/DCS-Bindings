@@ -42,6 +42,7 @@ class Board(QWidget):
         self.tool = "button"
         self.snap = True
         self.drawing_enabled = True              # False while a photo is shown
+        self.corner = panel.DEFAULT_CORNER       # for the preview while drawing
         self._drag: tuple | None = None          # (kind, start position, detail)
         self._moved = False
         self._band: QRectF | None = None
@@ -117,7 +118,8 @@ class Board(QWidget):
             if self.tool == "circle":
                 painter.drawEllipse(self._band)
             else:
-                painter.drawRect(self._band)
+                radius = panel.CORNERS[self.corner] * self.area().width() / panel.SIZE[0]
+                painter.drawRoundedRect(self._band, radius, radius)
         if self.pending:
             centre = self.centre(self.pending)
             painter.setBrush(QColor("#e6a23c" if self.blink else "#fff2d6"))
@@ -230,7 +232,7 @@ class Board(QWidget):
         smallest = panel.MIN_SIZE * area.width() / panel.SIZE[0]
         width = max(smallest, position.x() - box.left())
         height = max(smallest, position.y() - box.top())
-        if origin["type"] not in ("rect",):              # everything else keeps its proportions
+        if origin["type"] not in ("rect", "slider"):     # everything else keeps its proportions
             factor = max(width / box.width(), height / box.height())
             width, height = box.width() * factor, box.height() * factor
         w, h = min(1.0, width / area.width()), min(1.0, height / area.height())
