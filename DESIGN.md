@@ -179,6 +179,10 @@ and restores without replacing newer files.
   slot per input); `panel` (key -> x, y, shape) is derived from it and is what callouts use.
   `ui/panel_board.py` is the drawing surface. Custom definitions take priority over built-in
   matching; `schematics.custom_panel` draws them.
+- Shared pages: config `page_groups` (devices, title, columns, text), `page_drawing` (device ->
+  size) and `page_edits` (module -> device -> key -> hide/text, applied in `page_set`).
+  `KneeboardService.page_jobs` decides what gets pages of its own; `core/combined.py` flows a
+  group down the columns; `ui/combine_dialog.py` edits it with a live preview.
 
 ## 11. Future enhancements
 

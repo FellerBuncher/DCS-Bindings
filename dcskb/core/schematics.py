@@ -105,61 +105,89 @@ def custom_panel(panel: dict, names: dict, line=(90, 100, 110), fill=(210, 214, 
     face = font(24)
     shapes = [o for o in drawing if o["type"] in panel_drawing.SHAPE_TYPES]
     for item in shapes:                                  # plain shapes lie underneath
-        _shape(draw, item, line, text, face)
+        _shape(draw, item, line, _on(item.get("fill"), text), face)
     for item in drawing:
         if item["type"] in panel_drawing.CONTROL_TYPES:
-            _control(draw, item, names, line, fill, text, face)
+            # A caption on a filled shape must stay readable.
+            left, _, right, bottom = panel_drawing.box(item)
+            under = _fill_at(shapes, (left + right) / 2, bottom + 22)
+            _control(draw, item, names, line, fill, _on(under, text), face)
     spots = {k: (x, y) for k, (x, y, _) in panel_drawing.spots(drawing).items()}
     spots.update({k: (x, y) for k, (x, y, _) in panel.items() if k not in spots})
     return image, spots
+
+
+def _on(colour: str | None, default):
+    """Black or white, whichever reads on this colour; ``default`` without one."""
+    if not colour:
+        return default
+    red, green, blue = (int(colour[i:i + 2], 16) for i in (1, 3, 5))
+    return (20, 24, 28) if red * .299 + green * .587 + blue * .114 > 140 else (255, 255, 255)
+
+
+def _fill_at(shapes: list, x: float, y: float) -> str | None:
+    """The colour of the topmost filled shape at a point."""
+    for item in reversed(shapes):
+        left, top, right, bottom = panel_drawing.box(item)
+        if item.get("fill") and left <= x <= right and top <= y <= bottom:
+            return item["fill"]
+    return None
 
 
 def _shape(draw, item: dict, line, text, face) -> None:
     from .render import fit
 
     left, top, right, bottom = panel_drawing.box(item)
+    outline, filling = item.get("colour") or line, item.get("fill")
     if item["type"] == "circle":
-        draw.ellipse((left, top, right, bottom), outline=line, width=4)
+        draw.ellipse((left, top, right, bottom), fill=filling, outline=outline, width=4)
     else:
         radius = min(panel_drawing.CORNERS[item["corner"]], (right - left) / 2, (bottom - top) / 2)
-        draw.rounded_rectangle((left, top, right, bottom), radius, outline=line, width=4)
+        draw.rounded_rectangle((left, top, right, bottom), radius, fill=filling, outline=outline,
+                               width=4)
     if item["text"]:                                     # a caption just inside the top edge
         draw.text(((left + right) / 2, top + 22), fit(item["text"], face, right - left - 16),
                   font=face, fill=text, anchor="mm")
 
 
 def _control(draw, item: dict, names: dict, line, fill, text, face) -> None:
-    from .render import fit
+    from .render import fit, font
 
     left, top, right, bottom = panel_drawing.box(item)
     cx, cy = (left + right) / 2, (top + bottom) / 2
     w, h = right - left, bottom - top
     kind = item["type"]
+    colour = item.get("colour")
+    body, part = colour or fill, colour or line      # cap or face; lever or handle
+    mark = _on(colour, line)                         # pointer drawn on the body
     if kind == "button":
-        draw.ellipse((left, top, right, bottom), fill=fill, outline=line, width=5)
+        draw.ellipse((left, top, right, bottom), fill=body, outline=line, width=5)
         draw.ellipse((left + w * .18, top + h * .18, right - w * .18, bottom - h * .18),
-                     outline=line, width=3)
+                     outline=mark, width=3)
     elif kind == "knob":
         r = min(w, h) * .36
-        draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=fill, outline=line, width=5)
-        draw.line((cx, cy - r * .2, cx, cy - r), fill=line, width=7)        # pointer
+        draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=body, outline=line, width=5)
+        draw.line((cx, cy - r * .2, cx, cy - r), fill=mark, width=7)        # pointer
         for degrees in range(-225, 46, 45):                                  # scale
             angle = math.radians(degrees)
             dx, dy = math.cos(angle), math.sin(angle)
             draw.line((cx + dx * r * 1.14, cy + dy * r * 1.14,
                        cx + dx * r * 1.36, cy + dy * r * 1.36), fill=line, width=4)
     elif kind == "dial":                                 # a selector with numbered positions
+        positions = item["positions"]
         r = min(w, h) * .27
-        draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=fill, outline=line, width=5)
-        for index in range(item["positions"]):
-            angle = panel_drawing.dial_angle(index, item["positions"])
+        draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=body, outline=line, width=5)
+        small = face if positions <= 12 else font(18)
+        for index in range(positions):
+            angle = panel_drawing.dial_angle(index, positions)
+            reach = panel_drawing.dial_radius(index, positions)
             dx, dy = math.cos(angle), math.sin(angle)
             draw.line((cx + dx * r * 1.08, cy + dy * r * 1.08,
                        cx + dx * r * 1.28, cy + dy * r * 1.28), fill=line, width=4)
-            draw.text((cx + dx * w * .45, cy + dy * h * .45), str(index + 1), font=face,
+            draw.text((cx + dx * w * reach, cy + dy * h * reach), str(index + 1), font=small,
                       fill=text, anchor="mm")
             if index == 0:                               # the pointer rests on position 1
-                draw.line((cx, cy, cx + dx * r * .95, cy + dy * r * .95), fill=line, width=8)
+                draw.line((cx, cy, cx + dx * r * .95, cy + dy * r * .95), fill=mark, width=8)
     elif kind == "slider":
         flat = panel_drawing.horizontal(item)
         draw.rounded_rectangle((left, top, right, bottom), min(w, h) * .25, outline=line, width=4)
@@ -173,7 +201,8 @@ def _control(draw, item: dict, names: dict, line, fill, text, face) -> None:
             along = length * (.1 + .2 * step)
             draw.line((at(along, across * .2), at(along, across * .34)), fill=line, width=3)
         first, second = at(length * .28 - 11, -across * .34), at(length * .28 + 11, across * .34)
-        draw.rounded_rectangle((*map(min, first, second), *map(max, first, second)), 6, fill=line)
+        draw.rounded_rectangle((*map(min, first, second), *map(max, first, second)), 6,
+                               fill=part, outline=line, width=2)
     else:                                                # a lever in a slotted plate
         draw.rounded_rectangle((left, top, right, bottom), min(w, h) * .3, outline=line, width=4)
         slot = w * .11
@@ -182,7 +211,7 @@ def _control(draw, item: dict, names: dict, line, fill, text, face) -> None:
         lever = cy - h * .2 if kind == "switch2" else cy
         r = min(w * .3, h * .16)
         draw.line((cx, cy, cx, lever), fill=line, width=int(slot))
-        draw.ellipse((cx - r, lever - r, cx + r, lever + r), fill=line)
+        draw.ellipse((cx - r, lever - r, cx + r, lever + r), fill=part, outline=line, width=2)
         marks = (-.37, .37) if kind == "switch2" else (-.37, 0, .37)
         for mark in marks:
             y = cy + h * mark

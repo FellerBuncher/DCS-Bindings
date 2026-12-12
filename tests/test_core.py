@@ -1,13 +1,14 @@
 """Core tests against a synthetic DCS tree (no real installation needed)."""
 import io
 import json
+import math
 import zipfile
 from pathlib import Path
 
 import pytest
 from PIL import Image
 
-from dcskb.core import panel, schematics
+from dcskb.core import combined, panel, schematics
 from dcskb.core import backup, cleanup, images, installer, luatable, reminder
 from dcskb.core.detect import connected_devices, detect_installations
 from dcskb.core.gripmap import suggest, translate
@@ -997,3 +998,77 @@ def test_dials_sliders_and_corners():
     rows = [Row(f"JOY_BTN{n}", f"Mode Pos {n}", [f"Setting {n}"]) for n in (3, 1, 2)]
     labels = build_labels(rows, {f"JOY_BTN{n}": [0.5, 0.5] for n in (1, 2, 3)})
     assert [(l.title, [p for p, _ in l.lines]) for l in labels] == [("Mode", ["1", "2", "3"])]
+
+
+@pytest.mark.parametrize("positions", [2, 12, 13, 30])
+def test_dial_positions_stay_apart(positions):
+    dial = panel.make("dial", 0.5, 0.5, positions=positions)
+    dial["inputs"] = {s: f"JOY_BTN{n}" for n, s in enumerate(panel.slots(dial), 1)}
+    assert len(panel.slots(dial)) == positions and panel.clean([dial]) == [dial]
+    points = [(x * 900, y * 1000) for x, y, _ in panel.spots([dial]).values()]
+    assert min(math.dist(a, b) for i, a in enumerate(points) for b in points[i + 1:]) > 40
+
+
+def test_object_colours():
+    button = panel.make("button", 0.5, 0.5, colour="#d0342c", fill="#000000")
+    frame = panel.make("rect", 0.5, 0.5, 0.8, 0.8, fill="#2470c2")
+    assert button["colour"] == "#d0342c" and "fill" not in button and frame["fill"] == "#2470c2"
+    assert "colour" not in panel.clean([{**button, "colour": "red; drop"}])[0]
+    assert "colour" not in panel.configure(dict(button), colour="")
+    image, _ = schematics.custom_panel({}, {}, drawing=[frame, button])
+    assert image.getpixel((450, 200))[:3] == (0x24, 0x70, 0xc2)
+    assert image.getpixel((450, 462))[:3] == (0xd0, 0x34, 0x2c)
+
+
+def test_shared_pages_and_printed_text(dcs, tmp_path):
+    second = "Joystick - HOTAS Warthog {99999999-2222-3333-4444-555555555555}"
+    folder = dcs.input_dir / "FA-18C_hornet" / "joystick"
+    (folder / f"{second}.diff.lua").write_text(DIFF)
+    config = Config(tmp_path / "home")
+    config["output_dir"] = str(tmp_path / "out")
+    service = KneeboardService(config)
+    service.run_scan(dcs, log=lambda m: None)
+    module = service.scan.modules[0]
+    keys = [d.key for d in service.included_devices(module)]
+    assert STICK in keys and second in keys
+    apart = service.generate([module], log=lambda m: None)[0]
+    assert [index for index, _ in service.page_jobs(module)] == [None] * len(keys)
+
+    order = [second] + [k for k in keys if k != second]
+    config["page_groups"] = [{"devices": order + ["Gone {0}"], "title": "Both sticks",
+                              "columns": 2, "text": "normal"}]
+    jobs = service.page_jobs(module)
+    assert [(i, [d.key for d in m]) for i, m in jobs] == [(0, order)]
+    together = service.generate([module], log=lambda m: None)[0]
+    assert len(together.files) < len(apart.files)
+    assert any("Both sticks: " in label for label in together.labels)
+    assert all(p.is_file() for p in together.files)
+    assert not any(p.exists() for p in apart.files if p not in together.files)
+
+    device = service.scan.devices[STICK]
+    before = service.page_set(module, device).rows
+    first, other = before[0].key, before[1].key
+    service.set_page_edit(module, device, first, text="  My wording  ")
+    service.set_page_edit(module, device, other, hide=True)
+    rows = {r.key: r.actions for r in service.page_set(module, device).rows}
+    assert rows[first] == ["My wording"] and other not in rows
+    assert len(service.page_set(module, device, edited=False).rows) == len(before)
+    service.set_page_edit(module, device, first)
+    service.set_page_edit(module, device, other)
+    assert config["page_edits"] == {}
+
+
+@pytest.mark.parametrize("columns", [1, 2])
+def test_shared_pages_keep_every_binding(columns):
+    rows = [Row(f"JOY_BTN{n}", "", [f"Function {n}"]) for n in range(1, 61)]
+    members = [combined.Member(PageSet("Jet", f"Panel {n}", "", list(rows)), "medium")
+               for n in (1, 2, 3)]
+    drawn = []
+    original = combined._row
+    combined._row = lambda flow, layout, *a: (drawn.append(layout), original(flow, layout, *a))
+    try:
+        pages = combined.render_combined("Jet", "All panels", members, columns=columns)
+    finally:
+        combined._row = original
+    assert len(drawn) == 180 and all(p.size == (1536, 2048) for p in pages)
+    assert len(pages) == (5 if columns == 1 else 3)

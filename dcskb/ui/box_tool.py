@@ -9,8 +9,9 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import QTimer, Qt
-from PySide6.QtGui import QIcon, QKeySequence, QPixmap, QShortcut
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QFileDialog,
+from PySide6.QtGui import QColor, QIcon, QKeySequence, QPixmap, QShortcut
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QColorDialog, QComboBox,
+                               QFileDialog, QSpinBox,
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow,
                                QMessageBox, QPushButton, QTableWidget, QTableWidgetItem,
                                QVBoxLayout, QWidget)
@@ -34,10 +35,11 @@ MANUAL_KEYS = [f"JOY_BTN{n}" for n in range(1, 129)] + \
     [f"JOY_BTN_POV{h}_{w}" for h in (1, 2, 3, 4) for w in "URDL"] + list(AXIS_KEYS)
 TOOLS = ((SELECT, "Select / move"), *((t, panel.TYPE_NAMES[t]) for t in panel.TYPES))
 UNDO_LIMIT = 100
+CUSTOM = "custom"
 ASK = {"press": "press it", "left": "turn it LEFT", "right": "turn it RIGHT",
        "axis": "turn it", "up": "flip it UP", "down": "flip it DOWN",
        "mid": "put it back in the MIDDLE",
-       **{f"p{n}": f"turn it to position {n}" for n in range(1, 7)}}
+       **{f"p{n}": f"turn it to position {n}" for n in range(1, 31)}}
 
 
 class ButtonBoxTool(QMainWindow):
@@ -52,8 +54,9 @@ class ButtonBoxTool(QMainWindow):
         self.waiting = False
         self.queue: list[str] = []               # inputs still to ask for on this control
         # settings for what is drawn next
-        self.defaults = {"corner": panel.DEFAULT_CORNER, "positions": panel.POSITIONS[0],
+        self.defaults = {"corner": panel.DEFAULT_CORNER, "positions": panel.DEFAULT_POSITIONS,
                          "horizontal": False}
+        self.colours: dict[tuple[str, str], str] = {}      # (setting, type) -> colour
         self._flash_until = 0.0
         self.setWindowTitle(f"{TOOL_NAME} {__version__}")
         self.setWindowIcon(QIcon(str(DATA / "app.ico")))
@@ -110,22 +113,44 @@ class ButtonBoxTool(QMainWindow):
         tools.addStretch()
         tools.addWidget(button("Undo", self.undo))
 
+        row = QWidget()                          # settings of the tool or selected object
+        row.setMinimumHeight(34)
+        settings = QHBoxLayout(row)
+        settings.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(row)
+        self.settings: dict[str, tuple] = {}     # name -> (label, widget)
+        for name, title, choices in (
+                ("positions", "Positions", None),
+                ("horizontal", "Direction", [(False, "Vertical"), (True, "Horizontal")]),
+                ("corner", "Corners", list(enumerate(panel.CORNER_NAMES))),
+                ("colour", "Colour", [("", "Standard"), *((v, n) for n, v in panel.COLOURS)]),
+                ("fill", "Fill", [("", "None"), *((v, n) for n, v in panel.COLOURS)])):
+            caption = QLabel(title)
+            if choices is None:
+                widget = QSpinBox()
+                widget.setRange(panel.POSITIONS[0], panel.POSITIONS[-1])
+                widget.setKeyboardTracking(False)
+                widget.setMinimumWidth(80)
+                widget.valueChanged.connect(lambda value, n=name: self.set_option(n, value))
+            else:
+                widget = QComboBox()
+                widget.setMinimumWidth(140)
+                for value, text in choices:
+                    widget.addItem(text, value)
+                    if name in ("colour", "fill") and value:
+                        widget.setItemData(widget.count() - 1, QColor(value), Qt.DecorationRole)
+                if name in ("colour", "fill"):
+                    widget.addItem("Custom…", CUSTOM)
+                widget.activated.connect(
+                    lambda _, n=name, c=widget: self._chosen_option(n, c.currentData()))
+            settings.addWidget(caption)
+            settings.addWidget(widget)
+            settings.addSpacing(12)
+            self.settings[name] = (caption, widget)
+        settings.addStretch()
+
         options = QHBoxLayout()
         layout.addLayout(options)
-        self.settings: dict[str, tuple] = {}     # name -> (label, choice box)
-        for name, title, choices in (
-                ("corner", "Corners", list(enumerate(panel.CORNER_NAMES))),
-                ("positions", "Positions", [(n, f"{n} positions") for n in panel.POSITIONS]),
-                ("horizontal", "Direction", [(False, "Vertical"), (True, "Horizontal")])):
-            caption, choice = QLabel(title), QComboBox()
-            for value, text in choices:
-                choice.addItem(text, value)
-            choice.setMinimumWidth(150)
-            choice.activated.connect(
-                lambda _, n=name, c=choice: self.set_option(n, c.currentData()))
-            options.addWidget(caption)
-            options.addWidget(choice)
-            self.settings[name] = (caption, choice)
         self.ask = QCheckBox("Ask me to press a control as soon as I place it")
         self.ask.setChecked(True)
         options.addWidget(self.ask)
@@ -424,27 +449,46 @@ class ButtonBoxTool(QMainWindow):
             self.selected, self.slot = -1, ""
         self._update()
 
+    def _chosen_option(self, name: str, value):
+        if value == CUSTOM:
+            picked = QColorDialog.getColor(parent=self, title="Choose a colour")
+            if not picked.isValid():
+                self._show_options()
+                return
+            value = picked.name()
+        self.set_option(name, value)
+
     def set_option(self, name: str, value):
         """A setting of the selected object, and of the next one drawn."""
-        self.defaults[name] = value
-        self.board.corner = self.defaults["corner"]
         item = self.current()
-        if not item or name not in self._options_for(item["type"]):
+        applies = bool(item) and name in self._options_for(item["type"])
+        if name in ("colour", "fill"):
+            self.colours[name, item["type"] if applies else self.board.tool] = value
+        else:
+            self.defaults[name] = value
+        self.board.corner = self.defaults["corner"]
+        if not applies:
+            self._show_options()
             return
         self.cancel()
         if name == "horizontal":
-            if panel.horizontal(item) == value:
-                return
-            self._remember()
-            width, height = item["w"] * panel.SIZE[0], item["h"] * panel.SIZE[1]
-            item.update(w=round(min(1.0, height / panel.SIZE[0]), 4),
-                        h=round(min(1.0, width / panel.SIZE[1]), 4))
+            if panel.horizontal(item) != value:
+                self._remember()
+                width, height = item["w"] * panel.SIZE[0], item["h"] * panel.SIZE[1]
+                item.update(w=round(min(1.0, height / panel.SIZE[0]), 4),
+                            h=round(min(1.0, width / panel.SIZE[1]), 4))
+        elif name in ("colour", "fill"):
+            if item.get(name, "") != value:
+                self._remember()
+                panel.configure(item, **{name: value})
         elif item.get(name) != value:
             self._remember()
             item[name] = value
-            if name == "positions":              # inputs of positions that are gone
+            if name == "positions":
+                width, height = panel.standard_size("dial", value)
+                item.update(w=round(width / panel.SIZE[0], 4), h=round(height / panel.SIZE[1], 4))
                 for slot in [s for s in item["inputs"] if s not in panel.slots(item)]:
-                    key = item["inputs"].pop(slot)
+                    key = item["inputs"].pop(slot)       # inputs of positions that are gone
                     self.names.pop(key, None)
                     self.photo_points.pop(key, None)
                 if self.slot not in panel.slots(item):
@@ -453,27 +497,45 @@ class ButtonBoxTool(QMainWindow):
 
     @staticmethod
     def _options_for(kind: str) -> tuple[str, ...]:
-        return {"square": ("corner",), "rect": ("corner",), "dial": ("positions",),
-                "slider": ("horizontal",)}.get(kind, ())
+        own = {"square": ("corner", "fill"), "rect": ("corner", "fill"), "circle": ("fill",),
+               "dial": ("positions",), "slider": ("horizontal",)}.get(kind, ())
+        return (*own, "colour") if kind in panel.TYPES else own
 
     def _show_options(self):
         """Offer the settings of the selected object, else of the tool in hand."""
         item = self.current()
-        wanted = self._options_for(item["type"] if item else self.board.tool)
-        for name, (caption, choice) in self.settings.items():
-            value = self.defaults[name]
-            if item and name in wanted:
+        kind = item["type"] if item else self.board.tool
+        wanted = self._options_for(kind)
+        for name, (caption, widget) in self.settings.items():
+            shown = name in wanted
+            caption.setVisible(shown)
+            widget.setVisible(shown)
+            if not shown:
+                continue
+            if name in ("colour", "fill"):
+                value = item.get(name, "") if item else self.colours.get((name, kind), "")
+                if widget.findData(value) < 0:            # a colour of the player's own
+                    widget.insertItem(widget.count() - 1, value, value)
+                    widget.setItemData(widget.count() - 2, QColor(value), Qt.DecorationRole)
+            elif item:
                 value = panel.horizontal(item) if name == "horizontal" else item[name]
-            choice.setCurrentIndex(choice.findData(value))
-            caption.setVisible(name in wanted)
-            choice.setVisible(name in wanted)
+            else:
+                value = self.defaults[name]
+            widget.blockSignals(True)
+            if isinstance(widget, QSpinBox):
+                widget.setValue(value)
+            else:
+                widget.setCurrentIndex(widget.findData(value))
+            widget.blockSignals(False)
 
     def _new_object(self, kind: str, x: float, y: float, w=None, h=None) -> dict:
         if kind == "slider" and self.defaults["horizontal"] and w is None:
             width, height = panel.DEFAULT_SIZE[kind]
             w, h = height / panel.SIZE[0], width / panel.SIZE[1]
         return panel.make(kind, x, y, w, h, corner=self.defaults["corner"],
-                          positions=self.defaults["positions"])
+                          positions=self.defaults["positions"],
+                          colour=self.colours.get(("colour", kind), ""),
+                          fill=self.colours.get(("fill", kind), ""))
 
     def add_object(self, kind: str, x: float, y: float, w=None, h=None):
         self.cancel()
@@ -663,7 +725,7 @@ class ButtonBoxTool(QMainWindow):
         item["type"] = kind
         panel.configure(item, self.defaults["corner"], self.defaults["positions"])
         if kind in panel.CONTROL_TYPES:
-            width, height = panel.DEFAULT_SIZE[kind]
+            width, height = panel.standard_size(kind, item.get("positions", 0))
             item.update(w=round(width / panel.SIZE[0], 4), h=round(height / panel.SIZE[1], 4))
         slots = [s for s in panel.slots(item) if not (s == "axis" and kind == "knob")]
         item["inputs"] = dict(zip(slots, wired))

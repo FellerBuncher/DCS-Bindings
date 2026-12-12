@@ -21,9 +21,9 @@ RED = {"day": (205, 20, 20), "night": (255, 92, 80)}
 PAPER = {"day": (255, 255, 255), "night": (10, 13, 16)}
 INK = {"day": (18, 18, 20), "night": (196, 222, 200)}
 
-_DIRECTION = re.compile(r"^(?P<group>.+?)\s+(?P<way>Up|Mid|Down|Left|Right|Fwd|Aft|Press|Pos [1-6])$")
+_DIRECTION = re.compile(r"^(?P<group>.+?)\s+(?P<way>Up|Mid|Down|Left|Right|Fwd|Aft|Press|Pos \d{1,2})$")
 _ARROWS = {"Up": "↑", "Mid": "Mid", "Down": "↓", "Left": "←", "Right": "→", "Fwd": "Fwd", "Aft": "Aft",
-           "Press": "Press", **{f"Pos {n}": str(n) for n in range(1, 7)}}
+           "Press": "Press", **{f"Pos {n}": str(n) for n in range(1, 31)}}
 _ORDER = list(_ARROWS)
 _LONG = {"TMS": "Target management switch (TMS)", "DMS": "Data management switch (DMS)",
          "CMS": "Countermeasures switch (CMS)", "MIC": "Mic switch"}

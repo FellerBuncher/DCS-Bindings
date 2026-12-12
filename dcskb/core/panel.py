@@ -2,7 +2,8 @@
 
 An object is ``{"type", "x", "y", "w", "h", "text", "inputs": {slot: DCS key}}``. ``x``/``y``
 are the centre and ``w``/``h`` the size, all as a fraction of the panel. Squares and
-rectangles also have ``corner`` (how round) and dials ``positions``. A control has one
+rectangles also have ``corner`` (how round) and dials ``positions``. Any object may have a
+``colour``, and a shape a ``fill`` ("#rrggbb"; absent means the standard look). A control has one
 slot per thing it can send; where its inputs sit on the pages follows from the object, so
 moving or resizing it moves them too.
 """
@@ -25,7 +26,12 @@ MIN_SIZE = 40
 CORNERS = (0, 10, 30, 65)                # corner radius of squares and rectangles
 CORNER_NAMES = ("Sharp", "Slightly rounded", "Rounded", "Very round")
 DEFAULT_CORNER = 1
-POSITIONS = (3, 4, 5, 6)                 # what a dial can have
+POSITIONS = range(2, 31)                 # what a dial can have
+DEFAULT_POSITIONS = 3
+COLOURS = (("Red", "#d0342c"), ("Orange", "#e8821e"), ("Yellow", "#f2c511"),
+           ("Green", "#2e9e52"), ("Blue", "#2470c2"), ("Purple", "#7d4bb0"),
+           ("Black", "#22262a"), ("Grey", "#8a9298"), ("White", "#f7f7f5"))
+_COLOUR = re.compile(r"#[0-9a-f]{6}")
 _DIAL = tuple(f"p{n}" for n in range(1, POSITIONS[-1] + 1))
 # Slot order is also the order in which the editor asks for them.
 SLOTS = {"button": ("press",), "knob": ("left", "right", "press", "axis"),
@@ -63,26 +69,46 @@ def _between(value, choices, default: int) -> int:
     return value if type(value) is int and value in choices else default
 
 
-def configure(item: dict, corner=None, positions=None) -> dict:
-    """Give an object the settings its type has, and no others."""
-    old_corner, old_positions = item.pop("corner", None), item.pop("positions", None)
-    corner = old_corner if corner is None else corner
-    positions = old_positions if positions is None else positions
+def standard_size(kind: str, positions: int = DEFAULT_POSITIONS) -> tuple[int, int]:
+    """Drawing pixels. A dial with many positions is larger, so they stay apart."""
+    if kind == "dial":
+        base = DEFAULT_SIZE[kind][0]
+        side = base if positions <= 9 else 20 * positions if positions <= 12 \
+            else max(280, 12 * positions)
+        return side, side
+    return DEFAULT_SIZE[kind]
+
+
+def configure(item: dict, corner=None, positions=None, colour=None, fill=None) -> dict:
+    """Give an object the settings its type has, and no others.
+
+    ``None`` keeps what the object had; an empty colour or fill removes it.
+    """
+    old = {name: item.pop(name, None) for name in ("corner", "positions", "colour", "fill")}
+    corner = old["corner"] if corner is None else corner
+    positions = old["positions"] if positions is None else positions
+    colour = old["colour"] if colour is None else colour
+    fill = old["fill"] if fill is None else fill
     if item["type"] in ("square", "rect"):
         item["corner"] = _between(corner, range(len(CORNERS)), DEFAULT_CORNER)
     if item["type"] == "dial":
-        item["positions"] = _between(positions, POSITIONS, POSITIONS[0])
+        item["positions"] = _between(positions, POSITIONS, DEFAULT_POSITIONS)
+    if isinstance(colour, str) and _COLOUR.fullmatch(colour):
+        item["colour"] = colour
+    if item["type"] in SHAPE_TYPES and isinstance(fill, str) and _COLOUR.fullmatch(fill):
+        item["fill"] = fill
     return item
 
 
 def make(kind: str, x: float, y: float, w: float | None = None, h: float | None = None,
-         text: str = "", corner=None, positions=None) -> dict:
+         text: str = "", **settings) -> dict:
     """A new object; a missing size means the standard one."""
-    width, height = DEFAULT_SIZE[kind]
-    return configure({"type": kind, "x": _unit(x), "y": _unit(y),
-                      "w": _unit(width / SIZE[0] if w is None else w),
-                      "h": _unit(height / SIZE[1] if h is None else h),
-                      "text": text, "inputs": {}}, corner, positions)
+    item = configure({"type": kind, "x": _unit(x), "y": _unit(y), "text": text, "inputs": {}},
+                     **settings)
+    width, height = standard_size(kind, item.get("positions", DEFAULT_POSITIONS))
+    item["w"] = _unit(width / SIZE[0] if w is None else w)
+    item["h"] = _unit(height / SIZE[1] if h is None else h)
+    return item
 
 
 def slots(item: dict) -> tuple[str, ...]:
@@ -102,7 +128,7 @@ def clean(drawing) -> list[dict]:
         try:
             kind = entry["type"]
             item = make(kind, entry["x"], entry["y"], entry["w"], entry["h"],
-                        corner=entry.get("corner"), positions=entry.get("positions"))
+                        **{n: entry.get(n) for n in ("corner", "positions", "colour", "fill")})
             text = entry.get("text", "")
             item["text"] = " ".join(text.split())[:80] if isinstance(text, str) else ""
             inputs = entry.get("inputs", {})
@@ -127,14 +153,22 @@ def slot_point(item: dict, slot: str) -> tuple[float, float]:
 
 def dial_angle(index: int, positions: int) -> float:
     """Screen angle of a dial position: from bottom left, over the top, to bottom right."""
-    return math.radians(-225 + 270 * index / (positions - 1))
+    sweep = 270 if positions <= 8 else 300
+    return math.radians(-90 - sweep / 2 + sweep * index / (positions - 1))
+
+
+def dial_radius(index: int, positions: int) -> float:
+    """In dial sizes. Many positions alternate between two rings."""
+    return 0.62 if positions > 12 and index % 2 else 0.45
 
 
 def offset(item: dict, slot: str) -> tuple[float, float]:
     """An input's distance from the centre of a control that has several."""
     if item["type"] == "dial":
-        angle = dial_angle(int(slot[1:]) - 1, item["positions"])
-        dx, dy = 0.45 * math.cos(angle), 0.45 * math.sin(angle)
+        index = int(slot[1:]) - 1
+        angle = dial_angle(index, item["positions"])
+        reach = dial_radius(index, item["positions"])
+        dx, dy = reach * math.cos(angle), reach * math.sin(angle)
     else:
         dx, dy = _OFFSETS[item["type"]][slot]
     return dx * item["w"], dy * item["h"]

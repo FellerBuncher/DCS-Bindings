@@ -107,12 +107,21 @@ Warthog grip on the MOZA AB9 (trim hat sent as buttons 28-31, as seen in real bi
 Cockpit can change this). No numbering is built in for the Virpil Rotor TCS collective, and
 a base's own extra buttons are not carried between grips.
 
+## Fewer pages: combine controllers
+
+On **Kneeboard Generation**, *Combine & edit pages…* puts several controllers on shared pages: each
+gets a small drawing and a compact list, in one or two columns. *Suggest* puts the MFD frames
+together and the other small panels together. Per shared page you set the title, columns and text
+size; per controller the drawing size and order. You can also leave single bindings off a page or
+reword them (per aircraft; this applies to normal pages too). The preview on the right shows the
+result and the page count; *Cancel* changes nothing.
+
 ## Your own button boxes: DCS-ButtonBox
 
 A separate program, `dist\DCS-ButtonBox.exe` (or *New button box* on **Hardware Detection**, which
 opens it too).
 
-1. Pick **Button**, **Knob**, **Dial** (a 3 to 6 position selector; set *Positions*), **Slider**
+1. Pick **Button**, **Knob**, **Dial** (a selector; type 2 to 30 in *Positions*), **Slider**
    (set *Direction*), **2-pos switch** or **3-pos switch** and click where it sits.
 2. The tool asks for each thing it can send (switch up, down, middle; knob left, right, push).
    Do it on your box; *Skip* the ones that send nothing. A knob or slider that moves an axis is
@@ -121,7 +130,8 @@ opens it too).
    next one. Press *Save button box*.
 
 Drag with **Square**, **Rectangle** or **Circle** to draw frames and outlines, with a caption if you
-like; *Corners* sets how round squares and rectangles are. **Select / move** drags and resizes; arrow keys nudge, Ctrl+D duplicates, *Delete* removes,
+like; *Corners* sets how round squares and rectangles are, and *Fill* colours a shape. *Colour* gives
+any control or outline its own colour. **Select / move** drags and resizes; arrow keys nudge, Ctrl+D duplicates, *Delete* removes,
 Ctrl+Z undoes. Untick *Ask me to press…* to draw the whole panel first and wire it afterwards with
 *Press all*. The drawing is what appears on the kneeboard pages.
 

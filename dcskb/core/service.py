@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
-from . import backup, boxshare, conflicts, detect, gripmap, installer, reminder, schematics
+from . import backup, boxshare, combined, conflicts, detect, gripmap, installer, reminder, schematics
 from .hardware import NO_GRIP, HardwareDatabase, Item
 from .images import ImageStore, quality
 from .models import DcsInstallation, Device, Module, ScanResult
@@ -668,7 +668,7 @@ class KneeboardService:
         self.write_hotspots(profile.callout_id, image, points)
         self.config.save()
 
-    def page_set(self, module: Module, device: Device) -> PageSet:
+    def page_set(self, module: Module, device: Device, edited: bool = True) -> PageSet:
         profile = self.profile(module, device)
         rows: dict[str, Row] = {}
         for binding in module.bindings[device.key]:
@@ -679,6 +679,8 @@ class KneeboardService:
             action = prefix + binding.action
             if action not in row.actions:
                 row.actions.append(action)
+        if edited:
+            self._apply_edits(module, device, rows)
         photo, points = self.callout_base(profile)
         panel = profile.component.panel if profile.component else {}
         drawing = profile.component.drawing if profile.component else []
@@ -687,6 +689,72 @@ class KneeboardService:
             grip=profile.grip.name if profile.grip else "",
             rows=list(rows.values()), image=photo, hotspots=points, layout=profile.layout,
             position=profile.position)
+
+    def _apply_edits(self, module: Module, device: Device, rows: dict[str, Row]) -> None:
+        """The player's own wording, and bindings left off the pages."""
+        edits = self.config["page_edits"].get(module.folder, {}).get(device.key, {})
+        for key, change in edits.items():
+            if key not in rows or not isinstance(change, dict):
+                continue
+            if change.get("hide"):
+                del rows[key]
+            elif change.get("text"):
+                rows[key].actions = [str(change["text"])]
+
+    def set_page_edit(self, module: Module, device: Device, key: str, hide: bool = False,
+                      text: str = "") -> None:
+        """Change what is printed for one binding; nothing given restores it. Not saved."""
+        edits = self.config["page_edits"]
+        keys = edits.setdefault(module.folder, {}).setdefault(device.key, {})
+        change = {name: value for name, value in (("hide", hide), ("text", text.strip())) if value}
+        if change:
+            keys[key] = change
+        else:
+            keys.pop(key, None)
+        if not keys:
+            del edits[module.folder][device.key]
+            if not edits[module.folder]:
+                del edits[module.folder]
+
+    # -- controllers sharing pages ---------------------------------------------------
+    def group_of(self, device_key: str) -> int | None:
+        for index, group in enumerate(self.config["page_groups"]):
+            if device_key in group.get("devices", []):
+                return index
+        return None
+
+    def page_jobs(self, module: Module) -> list[tuple[int | None, list[Device]]]:
+        """(shared page or None, devices): what gets a set of pages of its own."""
+        devices = self.included_devices(module)
+        by_key = {d.key: d for d in devices}
+        jobs, placed = [], set()
+        for device in devices:
+            if device.key in placed:
+                continue
+            index = self.group_of(device.key)
+            members = [device] if index is None else \
+                [by_key[k] for k in self.config["page_groups"][index]["devices"] if k in by_key]
+            placed.update(d.key for d in members)
+            jobs.append((index if len(members) > 1 else None, members))
+        return jobs
+
+    def group_title(self, index: int) -> str:
+        return self.config["page_groups"][index].get("title", "").strip() or "Combined"
+
+    def render_group(self, module: Module, index: int, devices: list[Device]) -> list:
+        group = self.config["page_groups"][index]
+        members, names = [], []
+        for device in devices:
+            spec = self.page_set(module, device)
+            if spec.rows:
+                members.append(combined.Member(spec, self.config["page_drawing"].get(device.key,
+                                                                                    "medium")))
+                names.append(self.device_label(device))
+        if not members:
+            return []
+        title = group.get("title", "").strip() or "  +  ".join(names)
+        return combined.render_combined(module.name, title, members, self.config["page_style"],
+                                        group.get("columns", 2), group.get("text", "normal"))
 
     # -- generation ----------------------------------------------------------------
     def generate(self, modules: list[Module], log: Log = print,
@@ -715,33 +783,48 @@ class KneeboardService:
             result = GeneratedModule(module)
             seen = set()
             names = [self.device_label(d) for d in devices]
-            for device in devices:
+            for group, members in self.page_jobs(module):
                 progress(done, total)
-                done += 1
+                done += len(members)
+                device = members[0]
                 try:
-                    spec = self.page_set(module, device)
-                    fingerprint = (spec.hardware.split(" [")[0], spec.position, spec.grip, tuple(
-                        sorted((r.key, tuple(sorted(r.actions))) for r in spec.rows)))
-                    if fingerprint in seen:
-                        log(f"{module.name}: {spec.hardware} duplicates another entry - skipped")
-                        continue
-                    seen.add(fingerprint)
-                    pages = render_pages(spec, self.config["page_style"], self.config["page_layout"])
-                    title = f"{spec.hardware} – {spec.position}" if spec.position \
-                        else spec.hardware
+                    if group is None:
+                        spec = self.page_set(module, device)
+                        fingerprint = (spec.hardware.split(" [")[0], spec.position, spec.grip, tuple(
+                            sorted((r.key, tuple(sorted(r.actions))) for r in spec.rows)))
+                        if fingerprint in seen:
+                            log(f"{module.name}: {spec.hardware} duplicates another entry - skipped")
+                            continue
+                        if not spec.rows:
+                            continue
+                        seen.add(fingerprint)
+                        pages = render_pages(spec, self.config["page_style"],
+                                             self.config["page_layout"])
+                        title = f"{spec.hardware} – {spec.position}" if spec.position \
+                            else spec.hardware
+                        # Tell controllers of the same model apart by their DCS name.
+                        # (first, so that it stays visible in a narrow list)
+                        which = f"{' '.join(device.name.split())} · " \
+                            if names.count(title) > 1 else ""
+                        identity = device.key
+                    else:
+                        pages = self.render_group(module, group, members)
+                        if not pages:
+                            continue
+                        seen.add(("group", group))
+                        title, which = self.group_title(group), ""
+                        identity = f"group:{device.key}"
                     base = f"DCSKB_{slug(module.name)}_{len(seen):02d}_{slug(title)}"
+                    if group is not None:           # tell a player what is on the page
+                        title += f": {' + '.join(self.device_label(d) for d in members)}"
                     for number, page in enumerate(pages, 1):
                         path = folder / f"{base}_p{number}.png"
                         if path.exists():           # not ours (not removed above)
                             path = installer.free_name(path)
                         page.save(path, "PNG", optimize=True)
                         result.files.append(path)
-                        # Tell controllers of the same model apart by their DCS name.
-                        # (first, so that it stays visible in a narrow list)
-                        which = f"{' '.join(device.name.split())} · " \
-                            if names.count(title) > 1 else ""
                         result.labels.append(f"{number}/{len(pages)}  {which}{title}")
-                        result.keys.append(f"{device.key}|{number}")
+                        result.keys.append(f"{identity}|{number}")
                     log(f"{module.name}: {title} - {len(pages)} page(s)")
                 except Exception as exc:  # one bad device must not stop the batch
                     log(f"ERROR {module.name} / {device.name}: {exc}")

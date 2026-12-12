@@ -38,6 +38,9 @@ DEFAULTS: dict = {
     "window": {},                # width, height, maximized
     "show_old_entries": False,
     "skipped_pages": {},         # module folder -> page keys the player does not install
+    "page_groups": [],           # shared pages: {"devices": [keys], "title", "columns", "text"}
+    "page_drawing": {},          # device key -> drawing size on a shared page
+    "page_edits": {},            # module folder -> device key -> DCS key -> {"hide", "text"}
     "owned_grips": [],           # grip ids the player has; empty = offer all
     "grips": {},                 # module folder -> device key -> grip id
     "images": {},                # item id -> {"files": [...], "selected": path}

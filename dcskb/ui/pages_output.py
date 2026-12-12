@@ -15,6 +15,7 @@ from ..core import schematics
 from ..core.hardware import NO_GRIP
 from ..core.images import ALLOWED_UPLOADS
 from .callout_editor import CalloutEditor
+from .combine_dialog import CombineDialog
 from .grip_numbers import GripNumbersDialog
 from .pdf_import import PdfImportDialog
 from .common import Page, ScaledImage, button, fix_column, hint, pixmap, tree
@@ -418,6 +419,7 @@ class GeneratePage(Page):
         self.layout_box.setCurrentIndex(
             max(0, self.layout_box.findData(self.service.config["page_layout"])))
         row.addWidget(self.layout_box)
+        row.addWidget(button("Combine && edit pages…", self._combine))
         self.style_box.currentIndexChanged.connect(lambda _: self._remember())
         self.layout_box.currentIndexChanged.connect(lambda _: self._remember())
         row.addWidget(button("Output folder…", self._folder))
@@ -444,6 +446,17 @@ class GeneratePage(Page):
         self.service.config["page_layout"] = self.layout_box.currentData()
         self.service.config.save()
         self.window.invalidate()
+
+    def _combine(self):
+        modules = self.window.selected_modules()
+        if not modules:
+            self.window.status("Select at least one aircraft first.")
+            return
+        if CombineDialog(self, self.service, modules).exec():
+            self.window.invalidate()
+            self.list.clear()
+            self.preview.show_pixmap(None)
+            self.window.status("Page layout saved. Generate the kneeboards to use it.")
 
     def _folder(self):
         folder = QFileDialog.getExistingDirectory(self, "Output folder")
