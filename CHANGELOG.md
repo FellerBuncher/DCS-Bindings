@@ -1,20 +1,21 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 - 2026-12-12
 
-- DCS-ButtonBox: draw the panel in the tool with squares, rectangles and circles, and place
-  buttons, digital encoders, analog potmeters, sliders, 2 to 30 position dials, 2-position and 3-position switches. Squares and
-  rectangles can have sharp to very round corners. Each control asks for its own inputs, with
-  move, resize, duplicate and undo. Boxes saved by 1.0.0 open unchanged.
-- DCS-ButtonBox: a colour per control and outline, and a fill colour for shapes.
+### DCS-ButtonBox
+- Draw the panel in the tool: squares, rectangles, circles, free shapes and lines, with draggable
+  points, cut-off corners, rounded corners, a colour per object, fill colours and a grid that can
+  be shown or hidden.
+- Buttons, digital encoders, analog potmeters, sliders, 2 to 30 position dials and 2-position and
+  3-position switches. Each control asks for its own inputs; move, resize, duplicate and undo.
+- **Remap all controls** wires an imported box to your own hardware.
+- Boxes saved by 1.0.0 open unchanged.
+
+### Kneeboards
+- Combine controllers on shared pages, with a preview, and leave bindings off or reword them.
 - Only changed pages are generated again, with a list of what changed; bindings edited in DCS are
   noticed.
 - Saved setups, including an automatic one of the last generation.
-- DCS-ButtonBox: **Remap all controls** wires an imported box to your own hardware.
-- DCS-ButtonBox: free shapes and lines drawn point by point, draggable points, cut-off corners and
-  a grid that can be shown or hidden.
-- Combine controllers on shared kneeboard pages, with a preview, and leave bindings off or reword
-  them.
 
 ## 1.0.0 - 2026-12-03
 
