@@ -107,6 +107,17 @@ Warthog grip on the MOZA AB9 (trim hat sent as buttons 28-31, as seen in real bi
 Cockpit can change this). No numbering is built in for the Virpil Rotor TCS collective, and
 a base's own extra buttons are not carried between grips.
 
+## Only what changed, and saved setups
+
+Generating again keeps every page that would come out the same and redraws only the rest (*Redo
+unchanged pages* forces all of them). **Kneeboard Generation** lists, per aircraft, what changed
+since the last time. Bindings you change in DCS are noticed when you switch back to the app, and
+after a restart the pages of an unchanged setup are there without generating.
+
+**Saved setups…** (top bar) stores all your choices under a name, to switch back later. The setup of
+your last generation is saved automatically. DCS bindings and button box definitions are not part of
+a setup.
+
 ## Fewer pages: combine controllers
 
 On **Kneeboard Generation**, *Combine & edit pages…* puts several controllers on shared pages: each

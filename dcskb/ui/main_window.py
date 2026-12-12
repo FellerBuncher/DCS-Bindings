@@ -7,7 +7,7 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QProcess, QThreadPool, QTimer, Qt
+from PySide6.QtCore import QEvent, QProcess, QThreadPool, QTimer, Qt
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QListWidget,
                                QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar,
@@ -21,6 +21,7 @@ from .common import Task, button
 from .install_page import InstallPage
 from .pages_output import GeneratePage, GripPage, ImagePage, OwnedGripsPage
 from .pages_setup import DetectionPage, HardwarePage, ModulePage, SetupPage, WelcomePage
+from .setups_dialog import SetupsDialog
 from .theme import stylesheet
 
 DATA = Path(__file__).resolve().parent.parent / "data"
@@ -111,6 +112,8 @@ class MainWindow(QMainWindow):
         title.setObjectName("appTitle")
         row.addWidget(title)
         row.addStretch()
+        self.setups_button = button("Saved setups…", self.open_setups)
+        row.addWidget(self.setups_button)
         self.backup_button = button("Back up / restore bindings…", self.open_backups)
         row.addWidget(self.backup_button)
         self.theme_button = button("", self.toggle_theme)
@@ -255,6 +258,30 @@ class MainWindow(QMainWindow):
         if dialog.changed:
             self.rescan()
 
+    def changeEvent(self, event):
+        """Back from DCS: read the bindings again if they were changed there."""
+        super().changeEvent(event)
+        if event.type() == QEvent.ActivationChange and self.isActiveWindow():
+            QTimer.singleShot(0, self.check_bindings)
+
+    def check_bindings(self):
+        if self.busy or self.box_tool is not None or QApplication.activeModalWidget() \
+                or not self.service.bindings_changed_on_disk():
+            return
+        self.rescan(then=lambda: self.status(
+            "Your bindings changed in DCS and were read again. Kneeboard Generation shows what is "
+            "different."))
+
+    def open_setups(self):
+        if self.busy:
+            return
+        dialog = SetupsDialog(self, self.service)
+        dialog.exec()
+        if dialog.loaded:
+            self.invalidate()
+            self._show_page(self.index)
+            self.status(f"Setup “{dialog.loaded}” loaded.")
+
     # -- shared state ----------------------------------------------------------
     def invalidate(self):
         """A choice that affects page content changed: pages must be regenerated."""
@@ -336,6 +363,7 @@ class MainWindow(QMainWindow):
         self.stack.setEnabled(not busy)
         self.steps.setEnabled(not busy)
         self.backup_button.setEnabled(not busy)
+        self.setups_button.setEnabled(not busy)
         self.back_button.setEnabled(not busy and self.index > 0)
         self.next_button.setEnabled(not busy and self.index < len(self.pages) - 1)
         if not busy:

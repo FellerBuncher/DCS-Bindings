@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from dcskb.core import combined, panel, schematics
+from dcskb.core import combined, panel, schematics, setups
 from dcskb.core import backup, cleanup, images, installer, luatable, reminder
 from dcskb.core.detect import connected_devices, detect_installations
 from dcskb.core.gripmap import suggest, translate
@@ -1072,3 +1072,81 @@ def test_shared_pages_keep_every_binding(columns):
         combined._row = original
     assert len(drawn) == 180 and all(p.size == (1536, 2048) for p in pages)
     assert len(pages) == (5 if columns == 1 else 3)
+
+
+def test_unchanged_pages_are_kept_and_changes_are_listed(dcs, tmp_path):
+    config = Config(tmp_path / "home")
+    config["output_dir"] = str(tmp_path / "out")
+    service = KneeboardService(config)
+    service.run_scan(dcs, log=lambda m: None)
+    module = service.scan.modules[0]
+    assert [c.status for c in service.changes([module])] == ["new"]
+    assert service.last_pages([module]) == []
+
+    first = service.generate([module], log=lambda m: None)[0]
+    assert first.status == "new" and first.kept == 0
+    stamps = {p: p.stat().st_mtime_ns for p in first.files}
+    assert [c.status for c in service.changes([module])] == ["unchanged"]
+
+    again = KneeboardService(Config(tmp_path / "home"))                  # after a restart
+    again.run_scan(dcs, log=lambda m: None)
+    module = again.scan.modules[0]
+    restored = again.last_pages([module])[0]
+    assert (restored.files, restored.labels, restored.keys) == (first.files, first.labels, first.keys)
+    second = again.generate([module], log=lambda m: None)[0]
+    assert second.status == "unchanged" and second.kept == len(first.files)
+    assert {p: p.stat().st_mtime_ns for p in second.files} == stamps
+    forced = again.generate([module], log=lambda m: None, force=True)[0]
+    assert forced.kept == 0 and forced.files == first.files
+
+    # one binding reworded: only that controller is redone, and the change is named
+    device = again.scan.devices[STICK]
+    key = again.page_set(module, device).rows[0].key
+    again.set_page_edit(module, device, key, text="Something else")
+    change = again.changes([module])[0]
+    assert change.status == "changed" and any("Something else" in line for line in change.lines)
+    assert again.last_pages([module]) == []
+    third = again.generate([module], log=lambda m: None)[0]
+    assert third.status == "changed" and 0 < third.kept < len(third.files)
+    assert all(p.is_file() for p in third.files)
+
+    third.files[0].unlink()                                             # page removed by hand
+    assert again.changes([module])[0].status == "changed"
+    assert all(p.is_file() for p in again.generate([module], log=lambda m: None)[0].files)
+
+
+def test_bindings_edited_in_dcs_are_noticed(dcs, tmp_path):
+    service = KneeboardService(Config(tmp_path / "home"))
+    service.installations = [dcs]
+    service.run_scan(dcs, log=lambda m: None)
+    assert not service.bindings_changed_on_disk()
+    path = dcs.input_dir / "FA-18C_hornet" / "joystick" / f"{STICK}.diff.lua"
+    path.write_text(DIFF + "\n-- edited")
+    assert service.bindings_changed_on_disk()
+
+
+def test_saved_setups(tmp_path):
+    config = Config(tmp_path / "home")
+    config["page_style"] = "night"
+    config["positions"] = {"a": "Left"}
+    mine = setups.save(config, "  Night   flying ")
+    setups.keep_last(config)
+    config["page_style"], config["positions"] = "day", {}
+    listed = setups.listing(config)
+    assert [(s.name, s.automatic) for s in listed] == \
+        [(setups.LAST_NAME, True), ("Night flying", False)]
+    assert not setups.is_current(config, mine)
+    setups.apply(config, mine)
+    assert config["page_style"] == "night" and config["positions"] == {"a": "Left"}
+    assert setups.is_current(Config(tmp_path / "home"), mine)
+
+    mine.write_text('{"settings": {"positions": "nonsense"}}')          # hand-edited
+    setups.apply(config, mine)
+    assert config["positions"] == {} and config["page_style"] == "day"
+    mine.write_text("{")
+    with pytest.raises(ValueError):
+        setups.apply(config, mine)
+    setups.delete(config, mine)
+    assert not mine.exists()
+    with pytest.raises(ValueError):
+        setups.save(config, "  ")

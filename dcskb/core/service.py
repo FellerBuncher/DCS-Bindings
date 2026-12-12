@@ -8,7 +8,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
-from . import backup, boxshare, combined, conflicts, detect, gripmap, installer, reminder, schematics
+from . import (backup, boxshare, combined, conflicts, detect, gripmap, history, installer,
+               reminder, schematics, setups)
 from .hardware import NO_GRIP, HardwareDatabase, Item
 from .images import ImageStore, quality
 from .models import DcsInstallation, Device, Module, ScanResult
@@ -56,6 +57,26 @@ class GeneratedModule:
     files: list[Path] = field(default_factory=list)
     labels: list[str] = field(default_factory=list)      # one per file
     keys: list[str] = field(default_factory=list)        # stable page identity, one per file
+    status: str = "new"                                  # new / changed / unchanged
+    kept: int = 0                                        # pages that did not need redoing
+
+
+@dataclass
+class Job:
+    """One controller, or one group sharing pages, of one aircraft."""
+    identity: str
+    signature: str
+    base: str                    # file name without the page number
+    label: str                   # shown in lists
+    bindings: dict               # controller -> {input: function}
+    render: Callable[[], list]
+
+
+@dataclass
+class Change:
+    module: Module
+    status: str                  # new / changed / unchanged
+    lines: list[str] = field(default_factory=list)
 
 
 def slug(text: str) -> str:
@@ -68,6 +89,7 @@ class KneeboardService:
         self.hardware = HardwareDatabase(self.config.hardware_dir)
         self.images = ImageStore(self.config)
         self.installations: list[DcsInstallation] = []
+        self.scanned_stamp: tuple | None = None
         self.scan: ScanResult | None = None
         self.axes: dict[str, set] = {}       # controller GUID -> axes the hardware has
 
@@ -94,9 +116,27 @@ class KneeboardService:
                  progress: Progress = lambda d, t: None) -> ScanResult:
         self.config["saved_games"] = str(installation.saved_games)
         self.config.save()
+        self.scanned_stamp = self.input_stamp(installation)
         scanner = Scanner(installation, self.config["include_defaults"], log)
         self.scan = scanner.scan(progress)
         return self.scan
+
+    @staticmethod
+    def input_stamp(installation: DcsInstallation) -> tuple:
+        """Changes whenever a binding file in DCS does."""
+        found = []
+        try:
+            for path in installation.input_dir.rglob("*.lua"):
+                state = path.stat()
+                found.append((str(path), state.st_size, state.st_mtime_ns))
+        except OSError:
+            pass
+        return tuple(sorted(found))
+
+    def bindings_changed_on_disk(self) -> bool:
+        installation = self.current_installation() if self.scan else None
+        return bool(installation) and self.scanned_stamp is not None \
+            and self.input_stamp(installation) != self.scanned_stamp
 
     # -- hardware --------------------------------------------------------------
     def component_for(self, device: Device) -> Item | None:
@@ -741,24 +781,145 @@ class KneeboardService:
     def group_title(self, index: int) -> str:
         return self.config["page_groups"][index].get("title", "").strip() or "Combined"
 
-    def render_group(self, module: Module, index: int, devices: list[Device]) -> list:
-        group = self.config["page_groups"][index]
-        members, names = [], []
+    def _members(self, module: Module, devices: list[Device]) -> list[tuple]:
+        """(label, spec, drawing size) of the controllers that have something to print."""
+        result = []
         for device in devices:
             spec = self.page_set(module, device)
             if spec.rows:
-                members.append(combined.Member(spec, self.config["page_drawing"].get(device.key,
-                                                                                    "medium")))
-                names.append(self.device_label(device))
-        if not members:
-            return []
-        title = group.get("title", "").strip() or "  +  ".join(names)
-        return combined.render_combined(module.name, title, members, self.config["page_style"],
-                                        group.get("columns", 2), group.get("text", "normal"))
+                result.append((self.device_label(device), spec,
+                               self.config["page_drawing"].get(device.key, "medium")))
+        return result
+
+    def _group_render(self, module: Module, index: int, members: list[tuple]) -> tuple:
+        """(what the pages depend on, function that draws them)."""
+        group = self.config["page_groups"][index]
+        title = group.get("title", "").strip() or "  +  ".join(name for name, _, _ in members)
+        style, columns, text = (self.config["page_style"], group.get("columns", 2),
+                                group.get("text", "normal"))
+        parts = [module.name, title, style, columns, text,
+                 [[history.spec_data(spec), drawing] for _, spec, drawing in members]]
+        return parts, lambda: combined.render_combined(
+            module.name, title, [combined.Member(spec, drawing) for _, spec, drawing in members],
+            style, columns, text)
+
+    def render_group(self, module: Module, index: int, devices: list[Device]) -> list:
+        members = self._members(module, devices)
+        return self._group_render(module, index, members)[1]() if members else []
 
     # -- generation ----------------------------------------------------------------
+    @staticmethod
+    def _bindings(spec: PageSet) -> dict:
+        return {key_label(row.key): " / ".join(row.actions) for row in spec.rows}
+
+    def _jobs(self, module: Module, log: Log = lambda m: None) -> list[Job]:
+        """What has to be on paper for one aircraft. Nothing is drawn yet."""
+        devices = self.included_devices(module)
+        names = [self.device_label(d) for d in devices]
+        style, layout = self.config["page_style"], self.config["page_layout"]
+        jobs, seen = [], set()
+        for group, members in self.page_jobs(module):
+            device = members[0]
+            try:
+                if group is None:
+                    spec = self.page_set(module, device)
+                    fingerprint = (spec.hardware.split(" [")[0], spec.position, spec.grip, tuple(
+                        sorted((r.key, tuple(sorted(r.actions))) for r in spec.rows)))
+                    if fingerprint in seen:
+                        log(f"{module.name}: {spec.hardware} duplicates another entry - skipped")
+                        continue
+                    if not spec.rows:
+                        continue
+                    seen.add(fingerprint)
+                    title = f"{spec.hardware} – {spec.position}" if spec.position \
+                        else spec.hardware
+                    # Tell controllers of the same model apart by their DCS name.
+                    # (first, so that it stays visible in a narrow list)
+                    which = f"{' '.join(device.name.split())} · " if names.count(title) > 1 else ""
+                    jobs.append(Job(
+                        device.key, history.signature(style, layout, history.spec_data(spec)),
+                        f"DCSKB_{slug(module.name)}_{len(seen):02d}_{slug(title)}", which + title,
+                        {self.device_label(device): self._bindings(spec)},
+                        lambda spec=spec: render_pages(spec, style, layout)))
+                else:
+                    shared = self._members(module, members)
+                    if not shared:
+                        continue
+                    seen.add(("group", group))
+                    parts, render = self._group_render(module, group, shared)
+                    title = self.group_title(group)
+                    jobs.append(Job(
+                        f"group:{device.key}", history.signature(*parts),
+                        f"DCSKB_{slug(module.name)}_{len(seen):02d}_{slug(title)}",
+                        f"{title}: {' + '.join(name for name, _, _ in shared)}",
+                        {name: self._bindings(spec) for name, spec, _ in shared}, render))
+            except Exception as exc:  # one bad device must not stop the batch
+                log(f"ERROR {module.name} / {device.name}: {exc}")
+        return jobs
+
+    def _record(self) -> tuple[dict, dict]:
+        """(everything remembered, the part for the current output folder)."""
+        data = history.load(self.config.home)
+        return data, data.setdefault(str(self.config.output_dir.resolve()), {})
+
+    def _reusable(self, module: Module, jobs: list[Job], known: dict) -> dict:
+        """identity -> remembered job whose pages are still right and still there."""
+        folder = self.config.output_dir / module.kneeboard_id
+        old = {j.get("identity"): j for j in known.get("jobs", []) if isinstance(j, dict)}
+        return {job.identity: old[job.identity] for job in jobs
+                if job.identity in old and old[job.identity].get("signature") == job.signature
+                and history.intact(folder, old[job.identity])}
+
+    def changes(self, modules: list[Module]) -> list[Change]:
+        """What a generation would redo, and why, without drawing anything."""
+        _, record = self._record()
+        result = []
+        for module in modules:
+            known = record.get(module.folder)
+            if not known:
+                result.append(Change(module, "new"))
+                continue
+            jobs = self._jobs(module)
+            reusable = self._reusable(module, jobs, known)
+            if len(reusable) == len(jobs) == len(known.get("jobs", [])):
+                result.append(Change(module, "unchanged"))
+                continue
+            after = {name: table for job in jobs for name, table in job.bindings.items()}
+            lines = history.differences(known.get("bindings", {}), after)
+            result.append(Change(module, "changed", lines or [
+                "Same bindings; names, pictures, layout or settings changed, or a page file is "
+                "missing."]))
+        return result
+
+    def last_pages(self, modules: list[Module]) -> list[GeneratedModule]:
+        """The pages made before, if every one of these aircraft is still up to date."""
+        _, record = self._record()
+        result = []
+        for module in modules:
+            known = record.get(module.folder)
+            jobs = self._jobs(module) if known else []
+            reusable = self._reusable(module, jobs, known) if known else {}
+            if not known or len(reusable) != len(jobs):
+                return []
+            entry = GeneratedModule(module, status="unchanged")
+            for job in jobs:
+                self._add_pages(entry, job, [self.config.output_dir / module.kneeboard_id / name
+                                             for name, _ in reusable[job.identity]["files"]])
+                entry.kept += len(reusable[job.identity]["files"])
+            result.append(entry)
+        return result
+
+    @staticmethod
+    def _add_pages(result: GeneratedModule, job: Job, files: list[Path]) -> None:
+        for number, path in enumerate(files, 1):
+            result.files.append(path)
+            result.labels.append(f"{number}/{len(files)}  {job.label}")
+            result.keys.append(f"{job.identity}|{number}")
+
     def generate(self, modules: list[Module], log: Log = print,
-                 progress: Progress = lambda d, t: None) -> list[GeneratedModule]:
+                 progress: Progress = lambda d, t: None, force: bool = False
+                 ) -> list[GeneratedModule]:
+        """Make the pages. Pages that would come out the same are kept, unless ``force``."""
         root = self.config.output_dir
         root.mkdir(parents=True, exist_ok=True)
         manifest_path = root / MANIFEST
@@ -768,75 +929,65 @@ class KneeboardService:
             manifest = {}
         if not isinstance(manifest, dict):
             manifest = {}
+        data, record = self._record()
 
-        results = []
-        jobs = [(m, self.included_devices(m)) for m in modules]
-        total, done = sum(len(d) for _, d in jobs), 0
-        for module, devices in jobs:
+        results, made, kept = [], 0, 0
+        total, done = len(modules), 0
+        for module in modules:
+            progress(done, total)
+            done += 1
             folder = root / module.kneeboard_id
             folder.mkdir(parents=True, exist_ok=True)
+            known = record.get(module.folder) or {}
+            jobs = self._jobs(module, log)
+            reusable = {} if force else self._reusable(module, jobs, known)
+            keep = {(folder / name).resolve() for job in reusable.values() for name, _ in job["files"]}
             # Only files recorded as ours are removed before regenerating.
             for name in manifest.get(module.folder, []):
                 old = (root / str(name)).resolve()
-                if old.is_relative_to(root.resolve()) and old.suffix == ".png":
+                if old.is_relative_to(root.resolve()) and old.suffix == ".png" and old not in keep:
                     old.unlink(missing_ok=True)
+
             result = GeneratedModule(module)
-            seen = set()
-            names = [self.device_label(d) for d in devices]
-            for group, members in self.page_jobs(module):
-                progress(done, total)
-                done += len(members)
-                device = members[0]
+            remembered, bindings = [], {}
+            for job in jobs:
                 try:
-                    if group is None:
-                        spec = self.page_set(module, device)
-                        fingerprint = (spec.hardware.split(" [")[0], spec.position, spec.grip, tuple(
-                            sorted((r.key, tuple(sorted(r.actions))) for r in spec.rows)))
-                        if fingerprint in seen:
-                            log(f"{module.name}: {spec.hardware} duplicates another entry - skipped")
-                            continue
-                        if not spec.rows:
-                            continue
-                        seen.add(fingerprint)
-                        pages = render_pages(spec, self.config["page_style"],
-                                             self.config["page_layout"])
-                        title = f"{spec.hardware} – {spec.position}" if spec.position \
-                            else spec.hardware
-                        # Tell controllers of the same model apart by their DCS name.
-                        # (first, so that it stays visible in a narrow list)
-                        which = f"{' '.join(device.name.split())} · " \
-                            if names.count(title) > 1 else ""
-                        identity = device.key
+                    if job.identity in reusable:
+                        files = [folder / name for name, _ in reusable[job.identity]["files"]]
+                        kept += len(files)
+                        result.kept += len(files)
                     else:
-                        pages = self.render_group(module, group, members)
-                        if not pages:
-                            continue
-                        seen.add(("group", group))
-                        title, which = self.group_title(group), ""
-                        identity = f"group:{device.key}"
-                    base = f"DCSKB_{slug(module.name)}_{len(seen):02d}_{slug(title)}"
-                    if group is not None:           # tell a player what is on the page
-                        title += f": {' + '.join(self.device_label(d) for d in members)}"
-                    for number, page in enumerate(pages, 1):
-                        path = folder / f"{base}_p{number}.png"
-                        if path.exists():           # not ours (not removed above)
-                            path = installer.free_name(path)
-                        page.save(path, "PNG", optimize=True)
-                        result.files.append(path)
-                        result.labels.append(f"{number}/{len(pages)}  {which}{title}")
-                        result.keys.append(f"{identity}|{number}")
-                    log(f"{module.name}: {title} - {len(pages)} page(s)")
-                except Exception as exc:  # one bad device must not stop the batch
-                    log(f"ERROR {module.name} / {device.name}: {exc}")
+                        files = []
+                        for number, page in enumerate(job.render(), 1):
+                            path = folder / f"{job.base}_p{number}.png"
+                            if path.exists():           # not ours (not removed above)
+                                path = installer.free_name(path)
+                            page.save(path, "PNG", optimize=True)
+                            files.append(path)
+                        made += len(files)
+                        log(f"{module.name}: {job.label} - {len(files)} page(s)")
+                    self._add_pages(result, job, files)
+                    remembered.append({"identity": job.identity, "signature": job.signature,
+                                       "files": [[p.name, p.stat().st_size] for p in files]})
+                    bindings.update(job.bindings)
+                except Exception as exc:
+                    log(f"ERROR {module.name} / {job.label}: {exc}")
+            same = known and len(reusable) == len(jobs) == len(known.get("jobs", []))
+            result.status = "unchanged" if same else "changed" if known else "new"
+            if result.status == "unchanged":
+                log(f"{module.name}: nothing changed, {result.kept} page(s) kept")
+            record[module.folder] = {"jobs": remembered, "bindings": bindings}
             manifest[module.folder] = [p.relative_to(root).as_posix() for p in result.files]
             results.append(result)
         manifest_path.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+        history.save(self.config.home, data)
+        setups.keep_last(self.config)
         (root / GRIP_FILE).write_text(self.grip_assignment_text(modules), encoding="utf-8")
         try:
             log(f"Grip reminder: {self.write_grip_reminder(modules)}")
         except OSError as exc:       # e.g. the PDF is open in a viewer
             log(f"ERROR the grip reminder PDF could not be saved (is it open?): {exc}")
-        log(f"Saved to {root}")
+        log(f"{made} page(s) created, {kept} unchanged page(s) kept. Saved to {root}")
         progress(total, total)
         return results
 

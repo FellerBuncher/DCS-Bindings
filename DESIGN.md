@@ -179,6 +179,10 @@ and restores without replacing newer files.
   slot per input); `panel` (key -> x, y, shape) is derived from it and is what callouts use.
   `ui/panel_board.py` is the drawing surface. Custom definitions take priority over built-in
   matching; `schematics.custom_panel` draws them.
+- Change detection: `core/history.py` keeps a signature per set of pages in `<home>/last_pages.json`
+  (inputs: the `PageSet`, picture file stamps, style and layout; bump `PAGE_VERSION` when drawing
+  changes). `generate` reuses a set whose signature and files still match. `core/setups.py` saves
+  the choice keys of the config under `<home>/setups/`.
 - Shared pages: config `page_groups` (devices, title, columns, text), `page_drawing` (device ->
   size) and `page_edits` (module -> device -> key -> hide/text, applied in `page_set`).
   `KneeboardService.page_jobs` decides what gets pages of its own; `core/combined.py` flows a

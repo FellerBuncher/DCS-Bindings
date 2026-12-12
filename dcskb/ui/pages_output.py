@@ -7,7 +7,7 @@ from urllib.parse import quote_plus
 
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QPixmap
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QMessageBox, QTreeWidgetItem, QVBoxLayout)
 from PIL import Image, ImageDraw
 
@@ -403,7 +403,7 @@ class GeneratePage(Page):
     title = "Kneeboard Generation"
     explanation = ("Pages are written to your output folder first (not into DCS), together with "
                    "GripAssignments.txt. A PDF listing the grips to use per module is saved to your "
-                   "desktop. Click a page to preview it.")
+                   "desktop. Only pages that changed are made again. Click a page to preview it.")
 
     def __init__(self, window):
         super().__init__(window)
@@ -425,27 +425,72 @@ class GeneratePage(Page):
         row.addWidget(button("Output folder…", self._folder))
         row.addWidget(button("Open folder", self._open))
         row.addStretch()
+        self.redo = QCheckBox("Redo unchanged pages")
+        row.addWidget(self.redo)
         row.addWidget(button("Generate kneeboards", self.generate, primary=True))
         self.body.addLayout(row)
         self.where = hint("")
         self.body.addWidget(self.where)
         split = QHBoxLayout()
         self.body.addLayout(split, 1)
+        left = QVBoxLayout()
+        split.addLayout(left, 2)
+        self.summary = hint("")
+        left.addWidget(self.summary)
+        self.changed = tree(["Since the last generation"])
+        self.changed.setRootIsDecorated(True)
+        self.changed.setWordWrap(True)
+        left.addWidget(self.changed, 2)
         self.list = QListWidget()
         self.list.currentItemChanged.connect(lambda item, _: self._preview(item))
-        split.addWidget(self.list, 2)
+        left.addWidget(self.list, 3)
         self.preview = ScaledImage("No pages yet")
         split.addWidget(self.preview, 3)
 
     def enter(self):
         self.where.setText(f"Output folder: {self.service.config.output_dir}")
+        for box, key in ((self.style_box, "page_style"), (self.layout_box, "page_layout")):
+            box.blockSignals(True)
+            box.setCurrentIndex(max(0, box.findData(self.service.config[key])))
+            box.blockSignals(False)
+        if self.service.bindings_changed_on_disk():
+            self.window.rescan()                  # comes back here when done
+            return
+        if not self.window.generated:             # e.g. after a restart
+            self.window.generated = self.service.last_pages(self.window.selected_modules())
         self._fill()
+        self._show_changes()
+
+    def _show_changes(self):
+        self.changed.clear()
+        changes = self.service.changes(self.window.selected_modules())
+        for change in sorted(changes, key=lambda c: (c.status == "unchanged", c.module.name)):
+            if change.status == "unchanged":
+                continue
+            label = f"{change.module.name}: not generated yet" if change.status == "new" else \
+                f"{change.module.name}: {len(change.lines)} change(s)"
+            item = QTreeWidgetItem(self.changed, [label])
+            for line in change.lines[:100]:
+                QTreeWidgetItem(item, [line]).setToolTip(0, line)
+            item.setExpanded(sum(c.status != "unchanged" for c in changes) <= 3)
+        same = sum(c.status == "unchanged" for c in changes)
+        if not self.window.generated:
+            self.preview.show_pixmap(None, "Press 'Generate kneeboards' to update the pages."
+                                     if same else "No pages yet")
+        self.changed.setVisible(same < len(changes))
+        self.summary.setText(
+            "Everything is up to date: nothing needs to be generated." if changes and
+            same == len(changes) else f"{len(changes) - same} aircraft need new pages, {same} "
+            f"unchanged." if changes else "")
 
     def _remember(self):
         self.service.config["page_style"] = self.style_box.currentData()
         self.service.config["page_layout"] = self.layout_box.currentData()
         self.service.config.save()
         self.window.invalidate()
+        self.list.clear()
+        self.preview.show_pixmap(None)
+        self._show_changes()
 
     def _combine(self):
         modules = self.window.selected_modules()
@@ -456,6 +501,7 @@ class GeneratePage(Page):
             self.window.invalidate()
             self.list.clear()
             self.preview.show_pixmap(None)
+            self._show_changes()
             self.window.status("Page layout saved. Generate the kneeboards to use it.")
 
     def _folder(self):
@@ -474,6 +520,9 @@ class GeneratePage(Page):
         modules = self.window.selected_modules()
         self.service.config["page_style"] = self.style_box.currentData()
         self.service.config["page_layout"] = self.layout_box.currentData()
+        if self.service.bindings_changed_on_disk():
+            self.window.rescan(then=self.generate)
+            return
         self.service.confirm_grips(modules)
         self.list.clear()
         self.preview.show_pixmap(None)
@@ -481,13 +530,16 @@ class GeneratePage(Page):
         def finished(results):
             self.window.generated = results
             self._fill()
-            pages = sum(len(r.files) for r in results)
-            self.window.status(f"Generated {pages} page(s) for {len(results)} module(s). The grip "
-                               f"reminder PDF is in {self.service.config.reminder_dir}.")
+            self._show_changes()
+            pages, kept = sum(len(r.files) for r in results), sum(r.kept for r in results)
+            self.window.status(f"{pages - kept} page(s) created, {kept} unchanged page(s) kept, for "
+                               f"{len(results)} module(s). The grip reminder PDF is in "
+                               f"{self.service.config.reminder_dir}.")
 
+        force = self.redo.isChecked()
         self.window.run_task(
             "Generating kneeboards",
-            lambda log, progress: self.service.generate(modules, log, progress), finished)
+            lambda log, progress: self.service.generate(modules, log, progress, force), finished)
 
     def _fill(self):
         self.list.clear()

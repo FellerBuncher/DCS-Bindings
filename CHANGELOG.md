@@ -7,6 +7,9 @@
   rectangles can have sharp to very round corners. Each control asks for its own inputs, with
   move, resize, duplicate and undo. Boxes saved by 1.0.0 open unchanged.
 - DCS-ButtonBox: a colour per control and outline, and a fill colour for shapes.
+- Only changed pages are generated again, with a list of what changed; bindings edited in DCS are
+  noticed.
+- Saved setups, including an automatic one of the last generation.
 - Combine controllers on shared kneeboard pages, with a preview, and leave bindings off or reword
   them.
 

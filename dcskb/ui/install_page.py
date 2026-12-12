@@ -65,6 +65,8 @@ class InstallPage(Page):
                 if self.window.module_state(r.module)["install"]]
 
     def enter(self):
+        if not self.window.generated:             # still right from an earlier run
+            self.window.generated = self.service.last_pages(self.window.selected_modules())
         current = self.table.currentItem()
         selected = current.data(0, Qt.UserRole) if current else None
         wanted = self._chosen()
