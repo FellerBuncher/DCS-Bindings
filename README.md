@@ -149,7 +149,13 @@ Ctrl+Z undoes. Untick *Ask me to press…* to draw the whole panel first and wir
 *Press all*. The drawing is what appears on the kneeboard pages.
 
 While nothing is waiting, pressing a control on the box lights up its marker, so you can check your
-work. *Use a photo* lets you point at the controls on a picture instead of drawing them. **Export**
+work. *Use a photo* lets you point at the controls on a picture instead of drawing them. **Free shape** and **Line** draw point by point (click the first point to close a shape; Enter or a
+double click ends a line; Shift keeps a segment level, upright or diagonal). Drag the points to
+reshape, double-click a line to add one, or use **Cut corner**; a square, rectangle or circle gets
+points with **Edit points** or a double click in *Select / move*. **Show grid** draws guide lines
+that are not printed.
+
+**Export**
 and **Import** share a box as one `.dcsbox` file. Whoever imports it can edit
 everything, or press **Remap all controls** to keep the drawing and names and press each control on
 their own box. The tool only reads controllers; it does not take

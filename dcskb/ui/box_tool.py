@@ -37,7 +37,9 @@ TOOLS = ((SELECT, "Select / move"), *((t, panel.TYPE_NAMES[t]) for t in panel.TY
 UNDO_LIMIT = 100
 TOOL_TIPS = {"knob": "Digital knob: sends a button for each click left or right",
              "pot": "Analog knob (potentiometer): moves an axis between two end stops",
-             "dial": "Rotary selector with fixed positions"}
+             "dial": "Rotary selector with fixed positions",
+             "poly": "Click corner after corner; click the first one again to close the shape",
+             "line": "Click point after point; Enter or a double click ends the line"}
 CUSTOM = "custom"
 ASK = {"press": "press it", "left": "turn it LEFT", "right": "turn it RIGHT",
        "axis": "turn it", "up": "flip it UP", "down": "flip it DOWN",
@@ -58,8 +60,8 @@ class ButtonBoxTool(QMainWindow):
         self.queue: list[tuple[int, str]] = []   # (object, input) still to ask for
         self.done: set[tuple[int, str]] = set()  # asked in this round: not to be taken away
         # settings for what is drawn next
-        self.defaults = {"corner": panel.DEFAULT_CORNER, "positions": panel.DEFAULT_POSITIONS,
-                         "horizontal": False}
+        self.defaults = {"corner": panel.DEFAULT_CORNER, "path_corner": 0,
+                         "positions": panel.DEFAULT_POSITIONS, "horizontal": False}
         self.colours: dict[tuple[str, str], str] = {}      # (setting, type) -> colour
         self._flash_until = 0.0
         self.setWindowTitle(f"{TOOL_NAME} {__version__}")
@@ -156,6 +158,17 @@ class ButtonBoxTool(QMainWindow):
             settings.addWidget(widget)
             settings.addSpacing(12)
             self.settings[name] = (caption, widget)
+        self.points_buttons = {
+            "edit": button("Edit points", self.edit_points),
+            "add": button("Add point", self.add_point),
+            "cut": button("Cut corner", self.cut_corner),
+            "remove": button("Remove point", self.remove_point)}
+        self.points_buttons["edit"].setToolTip("Turn this shape into one with corners to drag "
+                                               "(or double-click it)")
+        self.points_buttons["add"].setToolTip("A new point after the selected one (or double-click "
+                                              "on a line)")
+        for widget in self.points_buttons.values():
+            settings.addWidget(widget)
         settings.addStretch()
 
         options = QHBoxLayout()
@@ -168,6 +181,12 @@ class ButtonBoxTool(QMainWindow):
         self.snap.setChecked(True)
         self.snap.toggled.connect(lambda on: setattr(self.board, "snap", on))
         options.addWidget(self.snap)
+        options.addSpacing(14)
+        self.grid = QCheckBox("Show grid")
+        self.grid.setToolTip("Guide lines while drawing; they are not printed")
+        self.grid.setChecked(self.service.config["box_grid"])
+        self.grid.toggled.connect(self._grid_changed)
+        options.addWidget(self.grid)
         options.addSpacing(14)
         self.axes = QCheckBox("Detect knobs and sliders that move an axis")
         self.axes.setChecked(True)
@@ -194,6 +213,13 @@ class ButtonBoxTool(QMainWindow):
         self.board.spot_clicked.connect(self.click_photo)
         self.board.spot_moved.connect(self._move_spot)
         self.board.nudged.connect(self.nudge)
+        self.board.drawn.connect(self.add_shape)
+        self.board.draft_changed.connect(self._drafting)
+        self.board.point_chosen.connect(self.choose_point)
+        self.board.point_dragged.connect(self.move_point)
+        self.board.insert_requested.connect(self.insert_point)
+        self.board.convert_requested.connect(self.edit_points)
+        self.board.grid = self.grid.isChecked()
         middle.addWidget(self.board, 3)
 
         side = QVBoxLayout()
@@ -261,7 +287,7 @@ class ButtonBoxTool(QMainWindow):
         bottom.addWidget(button("Save button box", self.save, primary=True))
 
         QShortcut(QKeySequence(Qt.Key_Escape), self, self._escape)
-        QShortcut(QKeySequence(Qt.Key_Delete), self.board, self.delete_selected,
+        QShortcut(QKeySequence(Qt.Key_Delete), self.board, self._delete_key,
                   context=Qt.WidgetShortcut)
         QShortcut(QKeySequence.Undo, self, self.undo)
         QShortcut(QKeySequence("Ctrl+D"), self, self.duplicate_selected)
@@ -277,6 +303,7 @@ class ButtonBoxTool(QMainWindow):
         self.device_id = ""
         self.selected = -1
         self.slot = ""
+        self.vertex = -1                         # selected point of a free shape or line
         self.spot: tuple | None = None           # where the photo was clicked
         self.history: list = []
         self.typing = None                       # object whose label is being typed
@@ -306,6 +333,7 @@ class ButtonBoxTool(QMainWindow):
 
     def load_box(self, box_id: str):
         self.cancel()
+        self.board.cancel_draft()
         self._reset_model()
         box = self.service.hardware.components.get(box_id)
         if box and box.custom:
@@ -369,13 +397,16 @@ class ButtonBoxTool(QMainWindow):
             self.history = [*self.history, state][-UNDO_LIMIT:]
 
     def undo(self):
+        if self.board.draft:                     # while drawing: take back one point
+            self.board.drop_point()
+            return
         self.cancel()
         if not self.history:
             self._say("Nothing to undo.", "info")
             return
         self.objects, self.names, self.photo_points = self.history.pop()
         self.typing = None
-        self.selected, self.slot = -1, ""
+        self.selected, self.slot, self.vertex = -1, "", -1
         self._changed()
 
     # -- controllers -----------------------------------------------------------
@@ -449,12 +480,13 @@ class ButtonBoxTool(QMainWindow):
 
     # -- drawing and wiring --------------------------------------------------
     def set_tool(self, tool: str):
+        self.board.finish_draft()                # keep what was being drawn
         self.cancel()
         for choice in self.tool_group.buttons():
             choice.setChecked(choice.property("tool") == tool)
         self.board.set_tool(tool)
         if tool != SELECT:                       # the settings shown now belong to the tool
-            self.selected, self.slot = -1, ""
+            self.selected, self.slot, self.vertex = -1, "", -1
         self._update()
 
     def _chosen_option(self, name: str, value):
@@ -473,7 +505,9 @@ class ButtonBoxTool(QMainWindow):
         if name in ("colour", "fill"):
             self.colours[name, item["type"] if applies else self.board.tool] = value
         else:
-            self.defaults[name] = value
+            kind = item["type"] if applies else self.board.tool
+            self.defaults["path_corner" if name == "corner" and kind in panel.PATH_TYPES
+                          else name] = value
         self.board.corner = self.defaults["corner"]
         if not applies:
             self._show_options()
@@ -506,6 +540,7 @@ class ButtonBoxTool(QMainWindow):
     @staticmethod
     def _options_for(kind: str) -> tuple[str, ...]:
         own = {"square": ("corner", "fill"), "rect": ("corner", "fill"), "circle": ("fill",),
+               "poly": ("corner", "fill"), "line": ("corner",),
                "dial": ("positions",), "slider": ("horizontal",)}.get(kind, ())
         return (*own, "colour") if kind in panel.TYPES else own
 
@@ -528,7 +563,8 @@ class ButtonBoxTool(QMainWindow):
             elif item:
                 value = panel.horizontal(item) if name == "horizontal" else item[name]
             else:
-                value = self.defaults[name]
+                value = self.defaults["path_corner" if name == "corner"
+                                      and kind in panel.PATH_TYPES else name]
             widget.blockSignals(True)
             if isinstance(widget, QSpinBox):
                 widget.setValue(value)
@@ -558,6 +594,110 @@ class ButtonBoxTool(QMainWindow):
                 return
         self._update()
 
+    # -- free shapes and lines ---------------------------------------------------
+    def add_shape(self, kind: str, points: list):
+        self.cancel()
+        self._remember()
+        self.objects.append(panel.make_path(
+            kind, points, corner=self.defaults["path_corner"],
+            colour=self.colours.get(("colour", self.board.tool), ""),
+            fill=self.colours.get(("fill", self.board.tool), "")))
+        self.selected, self.slot, self.vertex = len(self.objects) - 1, "", -1
+        self.board.setFocus()
+        self._changed()
+        self._say("Drag a point to reshape it, double-click a line to add one, or use Cut corner.",
+                  "ok")
+
+    def _drafting(self, count: int):
+        if count:
+            end = "click the first one to close it" if self.board.tool == "poly" else \
+                "double-click or Enter ends the line"
+            self._say(f"{count} point(s): {end}. Shift keeps it straight, Backspace takes one "
+                      f"back, Esc stops.", "wait")
+        else:
+            self._update()
+
+    def _path(self) -> dict | None:
+        item = self.current()
+        return item if item and item["type"] in panel.PATH_TYPES else None
+
+    def choose_point(self, number: int):
+        self.vertex = number
+        self._update()
+
+    def move_point(self, index: int, number: int, x: float, y: float):
+        item = self.objects[index]
+        item["points"][number] = [round(x, 4), round(y, 4)]
+        panel.fit(item)
+        self.dirty = True
+        self._redraw()
+
+    def insert_point(self, index: int, edge: int, x: float, y: float):
+        self._remember()
+        self.selected, self.vertex = index, panel.insert_point(self.objects[index], edge, (x, y))
+        self._changed()
+
+    def edit_points(self, index: int | None = None):
+        if index is not None and not isinstance(index, bool):
+            self.choose(index)
+        item = self.current()
+        if not item or item["type"] not in ("square", "rect", "circle"):
+            return
+        self._remember()
+        panel.to_path(item)
+        self.vertex = -1
+        self._changed()
+        self._say("Drag the points. Double-click a line to add one; Cut corner slants a corner.",
+                  "ok")
+
+    def add_point(self):
+        item = self._path()
+        if not item:
+            return
+        edge = max(0, min(self.vertex, panel.edges(item) - 1))
+        a, b = item["points"][edge], item["points"][(edge + 1) % len(item["points"])]
+        self.insert_point(self.selected, edge, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+
+    def cut_corner(self):
+        item = self._path()
+        if not item or self.vertex < 0:
+            self._say("Click the corner point you want to cut off first.", "info")
+            return
+        self._remember()
+        if panel.cut_corner(item, self.vertex):
+            self.vertex = -1
+            self._changed()
+        else:
+            self._say("The end of a line is not a corner.", "info")
+
+    def remove_point(self):
+        item = self._path()
+        if not item or self.vertex < 0:
+            self._say("Click the point you want to remove first.", "info")
+            return
+        self._remember()
+        if panel.remove_point(item, self.vertex):
+            self.vertex = -1
+            self._changed()
+        else:
+            self._say("It needs these points; use Delete to remove the whole thing.", "info")
+
+    def _delete_key(self):
+        if self._path() and self.vertex >= 0:
+            self.remove_point()
+        else:
+            self.delete_selected()
+
+    def _grid_changed(self, on: bool):
+        self.board.grid = on
+        self.board.update()
+        try:
+            self.service.config.load()           # take over anything saved meanwhile
+            self.service.config["box_grid"] = on
+            self.service.config.save()
+        except OSError:
+            pass                                 # only the preference is lost
+
     def click_photo(self, x: float, y: float):
         """On a photo you point at a control instead of drawing it."""
         if self.waiting:                             # just move the waiting spot
@@ -579,6 +719,7 @@ class ButtonBoxTool(QMainWindow):
 
     def choose(self, index: int, slot: str = ""):
         self.cancel()
+        self.vertex = -1
         if 0 <= index < len(self.objects):
             item = self.objects[index]
             self.selected = index
@@ -707,7 +848,12 @@ class ButtonBoxTool(QMainWindow):
         self._update()
 
     def _escape(self):
-        if self.waiting:
+        if self.board.draft:
+            self.board.cancel_draft()
+            self._update()
+        elif self.vertex >= 0:
+            self.choose_point(-1)
+        elif self.waiting:
             self.cancel()
         elif self.selected >= 0:
             self.choose(-1)
@@ -784,6 +930,13 @@ class ButtonBoxTool(QMainWindow):
         self.cancel()
         self._remember()
         wired = list(item["inputs"].values())
+        if kind in panel.PATH_TYPES:
+            if item["type"] not in panel.PATH_TYPES:
+                panel.to_path(item)
+            item["type"], self.vertex = kind, -1
+            panel.configure(item)
+            self._changed()
+            return
         item["type"] = kind
         panel.configure(item, self.defaults["corner"], self.defaults["positions"])
         if kind in panel.CONTROL_TYPES:
@@ -798,8 +951,12 @@ class ButtonBoxTool(QMainWindow):
         self._changed()
 
     def set_geometry(self, index: int, x: float, y: float, w: float, h: float):
-        self.objects[index].update({name: round(min(1.0, max(0.0, value)), 4)
-                                    for name, value in zip("xywh", (x, y, w, h))})
+        item = self.objects[index]
+        values = [round(min(1.0, max(0.0, value)), 4) for value in (x, y, w, h)]
+        if item["type"] in panel.PATH_TYPES:
+            panel.reshape(item, *values)
+        else:
+            item.update(zip("xywh", values))
         self.dirty = True
         self._redraw()
 
@@ -808,6 +965,12 @@ class ButtonBoxTool(QMainWindow):
         if item:
             self._remember()
             step = GRID if self.snap.isChecked() else 2
+            if self._path() and self.vertex >= 0:
+                x, y = item["points"][self.vertex]
+                self.move_point(self.selected, self.vertex,
+                                min(1.0, max(0.0, x + dx * step / panel.SIZE[0])),
+                                min(1.0, max(0.0, y + dy * step / panel.SIZE[1])))
+                return
             self.set_geometry(self.selected, item["x"] + dx * step / panel.SIZE[0],
                               item["y"] + dy * step / panel.SIZE[1], item["w"], item["h"])
 
@@ -864,9 +1027,13 @@ class ButtonBoxTool(QMainWindow):
         twin = copy.deepcopy(item)
         twin["inputs"] = {}
         shift = item["w"] + 2 * GRID / panel.SIZE[0]
-        twin["x"] = round(item["x"] + shift if item["x"] + shift < 1 else item["x"] - shift, 4)
+        across = round(item["x"] + shift if item["x"] + shift < 1 else item["x"] - shift, 4)
+        if twin["type"] in panel.PATH_TYPES:
+            panel.reshape(twin, across, twin["y"], twin["w"], twin["h"])
+        else:
+            twin["x"] = across
         self.objects.append(twin)
-        self.selected = len(self.objects) - 1
+        self.selected, self.vertex = len(self.objects) - 1, -1
         self.slot = next(iter(panel.slots(twin)), "")
         self._changed()
 
@@ -880,7 +1047,7 @@ class ButtonBoxTool(QMainWindow):
             self.names.pop(key, None)
             self.photo_points.pop(key, None)
         self.objects.pop(self.selected)
-        self.selected, self.slot = -1, ""
+        self.selected, self.slot, self.vertex = -1, "", -1
         self._changed()
 
     def _choose_photo(self):
@@ -965,6 +1132,7 @@ class ButtonBoxTool(QMainWindow):
         self.board.objects = self.objects
         self.board.points = dict(self.points())
         self.board.selected = self.selected
+        self.board.vertex = self.vertex
         self.board.current = self.current_key()
         self.board.update()
 
@@ -978,10 +1146,23 @@ class ButtonBoxTool(QMainWindow):
         control = bool(item) and item["type"] in panel.CONTROL_TYPES
         self.kind.clear()
         if item:
-            for value in panel.CONTROL_TYPES if control else panel.SHAPE_TYPES:
+            if control:
+                kinds = panel.CONTROL_TYPES
+            elif item["type"] == "line":
+                kinds = ("line", "poly") if len(item["points"]) >= 3 else ("line",)
+            elif item["type"] == "poly":
+                kinds = ("poly", "line")
+            else:
+                kinds = ("square", "rect", "circle", "poly")
+            for value in kinds:
                 self.kind.addItem(panel.TYPE_NAMES[value], value)
             self.kind.setCurrentIndex(self.kind.findData(item["type"]))
         self.kind.setEnabled(bool(item))
+        kind = item["type"] if item else ""
+        self.points_buttons["edit"].setVisible(kind in ("square", "rect", "circle"))
+        for name in ("add", "cut", "remove"):
+            self.points_buttons[name].setVisible(kind in panel.PATH_TYPES)
+            self.points_buttons[name].setEnabled(name == "add" or self.vertex >= 0)
         self.label.setEnabled(bool(item))
         text = item["text"] if item else ""
         if self.label.text().strip() != text:
@@ -1009,7 +1190,8 @@ class ButtonBoxTool(QMainWindow):
         if not self.waiting and not item:
             self._say("Click a control's place on your photo, then press it." if self.photo else
                       "Pick a control, click where it sits, then press it on your box. "
-                      "Drag to draw squares, rectangles and circles.", "info")
+                      "Drag to draw squares, rectangles and circles; click point by point for "
+                      "free shapes and lines.", "info")
 
     # -- save and share ----------------------------------------------------------
     def _device(self) -> Device | None:

@@ -129,7 +129,8 @@ def _fill_at(shapes: list, x: float, y: float) -> str | None:
     """The colour of the topmost filled shape at a point."""
     for item in reversed(shapes):
         left, top, right, bottom = panel_drawing.box(item)
-        if item.get("fill") and left <= x <= right and top <= y <= bottom:
+        if item.get("fill") and left <= x <= right and top <= y <= bottom and (
+                item["type"] != "poly" or panel_drawing.inside(panel_drawing.path(item), x, y)):
             return item["fill"]
     return None
 
@@ -139,15 +140,31 @@ def _shape(draw, item: dict, line, text, face) -> None:
 
     left, top, right, bottom = panel_drawing.box(item)
     outline, filling = item.get("colour") or line, item.get("fill")
-    if item["type"] == "circle":
+    caption = ((left + right) / 2, top + 22)             # just inside the top edge
+    if item["type"] in panel_drawing.PATH_TYPES:
+        points = panel_drawing.path(item)
+        if item["type"] == "poly":
+            if filling:
+                draw.polygon(points, fill=filling)
+            draw.line([*points, *points[:2]], fill=outline, width=4, joint="curve")
+            if not panel_drawing.inside(points, *caption):
+                caption = ((left + right) / 2, (top + bottom) / 2)
+        else:
+            draw.line(points, fill=outline, width=4, joint="curve")
+            for x, y in (points[0], points[-1]):
+                draw.ellipse((x - 2, y - 2, x + 2, y + 2), fill=outline)
+            caption = ((left + right) / 2, max(22, top - 18))
+    elif item["type"] == "circle":
         draw.ellipse((left, top, right, bottom), fill=filling, outline=outline, width=4)
     else:
         radius = min(panel_drawing.CORNERS[item["corner"]], (right - left) / 2, (bottom - top) / 2)
         draw.rounded_rectangle((left, top, right, bottom), radius, fill=filling, outline=outline,
                                width=4)
-    if item["text"]:                                     # a caption just inside the top edge
-        draw.text(((left + right) / 2, top + 22), fit(item["text"], face, right - left - 16),
-                  font=face, fill=text, anchor="mm")
+    if item["text"]:
+        width = right - left - 16
+        if item["type"] == "line":                       # a flat line has no width to fit in
+            width = max(width, 200)
+        draw.text(caption, fit(item["text"], face, width), font=face, fill=text, anchor="mm")
 
 
 def _control(draw, item: dict, names: dict, line, fill, text, face) -> None:

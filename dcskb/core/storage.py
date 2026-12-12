@@ -15,6 +15,7 @@ SCHEMA = 1
 DEFAULTS: dict = {
     "schema": SCHEMA,
     "theme": "dark",
+    "box_grid": False,           # DCS-ButtonBox: show guide lines
     "logo": "",
     "saved_games": "",           # chosen DCS Saved Games folder
     "install_dir": "",           # chosen DCS program folder

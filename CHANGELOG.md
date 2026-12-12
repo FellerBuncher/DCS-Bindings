@@ -11,6 +11,8 @@
   noticed.
 - Saved setups, including an automatic one of the last generation.
 - DCS-ButtonBox: **Remap all controls** wires an imported box to your own hardware.
+- DCS-ButtonBox: free shapes and lines drawn point by point, draggable points, cut-off corners and
+  a grid that can be shown or hidden.
 - Combine controllers on shared kneeboard pages, with a preview, and leave bindings off or reword
   them.
 

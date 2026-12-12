@@ -3,7 +3,9 @@
 An object is ``{"type", "x", "y", "w", "h", "text", "inputs": {slot: DCS key}}``. ``x``/``y``
 are the centre and ``w``/``h`` the size, all as a fraction of the panel. Squares and
 rectangles also have ``corner`` (how round) and dials ``positions``. Any object may have a
-``colour``, and a shape a ``fill`` ("#rrggbb"; absent means the standard look). A control has one
+``colour``, and a closed shape a ``fill`` ("#rrggbb"; absent means the standard look). Free
+shapes ("poly") and lines also have ``points``, from which ``x``/``y``/``w``/``h`` follow, and may
+round their corners too. A control has one
 slot per thing it can send; where its inputs sit on the pages follows from the object, so
 moving or resizing it moves them too.
 """
@@ -13,16 +15,21 @@ import math
 import re
 
 SIZE = (900, 1000)                       # panel, in drawing pixels
-SHAPE_TYPES = ("square", "rect", "circle")
+PATH_TYPES = ("poly", "line")              # drawn point by point
+SHAPE_TYPES = ("square", "rect", "circle") + PATH_TYPES
 CONTROL_TYPES = ("button", "knob", "pot", "dial", "slider", "switch2", "switch3")
 TYPES = SHAPE_TYPES + CONTROL_TYPES
-TYPE_NAMES = {"square": "Square", "rect": "Rectangle", "circle": "Circle", "button": "Button",
+TYPE_NAMES = {"square": "Square", "rect": "Rectangle", "circle": "Circle",
+              "poly": "Free shape", "line": "Line", "button": "Button",
               "knob": "Encoder", "pot": "Potmeter", "dial": "Dial",
               "slider": "Slider", "switch2": "2-pos switch", "switch3": "3-pos switch"}
 DEFAULT_SIZE = {"square": (220, 220), "rect": (340, 200), "circle": (220, 220),
                 "button": (90, 90), "knob": (130, 130), "pot": (130, 130), "switch2": (70, 130),
                 "switch3": (70, 170), "dial": (170, 170), "slider": (70, 250)}
 MIN_SIZE = 40
+MAX_POINTS = 200
+MIN_POINTS = {"poly": 3, "line": 2}
+CUT = 40                                 # drawing pixels taken off each edge by cutting a corner
 CORNERS = (0, 10, 30, 65)                # corner radius of squares and rectangles
 CORNER_NAMES = ("Sharp", "Slightly rounded", "Rounded", "Very round")
 DEFAULT_CORNER = 1
@@ -91,13 +98,14 @@ def configure(item: dict, corner=None, positions=None, colour=None, fill=None) -
     positions = old["positions"] if positions is None else positions
     colour = old["colour"] if colour is None else colour
     fill = old["fill"] if fill is None else fill
-    if item["type"] in ("square", "rect"):
-        item["corner"] = _between(corner, range(len(CORNERS)), DEFAULT_CORNER)
+    if item["type"] in ("square", "rect", *PATH_TYPES):
+        item["corner"] = _between(corner, range(len(CORNERS)),
+                                  0 if item["type"] in PATH_TYPES else DEFAULT_CORNER)
     if item["type"] == "dial":
         item["positions"] = _between(positions, POSITIONS, DEFAULT_POSITIONS)
     if isinstance(colour, str) and _COLOUR.fullmatch(colour):
         item["colour"] = colour
-    if item["type"] in SHAPE_TYPES and isinstance(fill, str) and _COLOUR.fullmatch(fill):
+    if item["type"] in SHAPE_TYPES and item["type"] != "line" and isinstance(fill, str) and _COLOUR.fullmatch(fill):
         item["fill"] = fill
     return item
 
@@ -111,6 +119,136 @@ def make(kind: str, x: float, y: float, w: float | None = None, h: float | None 
     item["w"] = _unit(width / SIZE[0] if w is None else w)
     item["h"] = _unit(height / SIZE[1] if h is None else h)
     return item
+
+
+def make_path(kind: str, points, text: str = "", **settings) -> dict:
+    """A free shape or line through these points (fractions of the panel)."""
+    spots_ = [[_unit(x), _unit(y)] for x, y in list(points)[:MAX_POINTS]]
+    if len(spots_) < MIN_POINTS[kind]:
+        raise ValueError("not enough points")
+    item = configure({"type": kind, "points": spots_, "text": text, "inputs": {}}, **settings)
+    return fit(item)
+
+
+def fit(item: dict) -> dict:
+    """Put a path's position and size around its points."""
+    xs, ys = zip(*item["points"])
+    item["x"], item["y"] = _unit((min(xs) + max(xs)) / 2), _unit((min(ys) + max(ys)) / 2)
+    item["w"], item["h"] = _unit(max(xs) - min(xs)), _unit(max(ys) - min(ys))
+    return item
+
+
+def to_path(item: dict) -> dict:
+    """Turn a square, rectangle or circle into a free shape with points to drag."""
+    cx, cy, rx, ry = item["x"], item["y"], item["w"] / 2, item["h"] / 2
+    if item["type"] == "circle":
+        turns = [math.radians(n * 22.5 - 90) for n in range(16)]
+        points = [(cx + rx * math.cos(a), cy + ry * math.sin(a)) for a in turns]
+    else:
+        points = [(cx - rx, cy - ry), (cx + rx, cy - ry), (cx + rx, cy + ry), (cx - rx, cy + ry)]
+    item["type"] = "poly"
+    item["points"] = [[_unit(x), _unit(y)] for x, y in points]
+    configure(item)
+    return fit(item)
+
+
+def reshape(item: dict, x: float, y: float, w: float, h: float) -> None:
+    """Move and stretch a path to a new position and size; it stays on the panel."""
+    x = min(max(x, w / 2), 1 - w / 2)
+    y = min(max(y, h / 2), 1 - h / 2)
+    across = w / item["w"] if item["w"] else 1
+    down = h / item["h"] if item["h"] else 1
+    item["points"] = [[_unit(x + (px - item["x"]) * across), _unit(y + (py - item["y"]) * down)]
+                      for px, py in item["points"]]
+    fit(item)
+
+
+def edges(item: dict) -> int:
+    return len(item["points"]) - (item["type"] == "line")
+
+
+def insert_point(item: dict, edge: int, spot) -> int:
+    """A new point on the edge that starts at ``edge``; returns its number, or -1 if full."""
+    if len(item["points"]) >= MAX_POINTS or not 0 <= edge < edges(item):
+        return -1
+    item["points"].insert(edge + 1, [_unit(spot[0]), _unit(spot[1])])
+    fit(item)
+    return edge + 1
+
+
+def remove_point(item: dict, index: int) -> bool:
+    if len(item["points"]) <= MIN_POINTS[item["type"]] or not 0 <= index < len(item["points"]):
+        return False
+    del item["points"][index]
+    fit(item)
+    return True
+
+
+def cut_corner(item: dict, index: int) -> bool:
+    """Replace a corner with a slanted edge. The ends of a line are not corners."""
+    points = item["points"]
+    total = len(points)
+    if not 0 <= index < total or total >= MAX_POINTS \
+            or item["type"] == "line" and index in (0, total - 1):
+        return False
+    corner = points[index]
+    cut = []
+    for other in (points[index - 1], points[(index + 1) % total]):
+        dx, dy = (other[0] - corner[0]) * SIZE[0], (other[1] - corner[1]) * SIZE[1]
+        length = math.hypot(dx, dy)
+        share = min(CUT, length * .45) / length if length else 0
+        cut.append([_unit(corner[0] + (other[0] - corner[0]) * share),
+                    _unit(corner[1] + (other[1] - corner[1]) * share)])
+    points[index:index + 1] = cut
+    fit(item)
+    return True
+
+
+def path(item: dict) -> list[tuple[float, float]]:
+    """A path in drawing pixels, with its corners rounded as set."""
+    points = [(x * SIZE[0], y * SIZE[1]) for x, y in item["points"]]
+    radius, closed = CORNERS[item.get("corner", 0)], item["type"] == "poly"
+    if not radius:
+        return points
+    result = []
+    for index, corner in enumerate(points):
+        if not closed and index in (0, len(points) - 1):
+            result.append(corner)
+            continue
+        ends = []
+        for other in (points[index - 1], points[(index + 1) % len(points)]):
+            dx, dy = other[0] - corner[0], other[1] - corner[1]
+            length = math.hypot(dx, dy)
+            share = min(radius, length / 2) / length if length else 0
+            ends.append((corner[0] + dx * share, corner[1] + dy * share))
+        for step in range(9):                              # a curve from one edge to the other
+            t = step / 8
+            result.append(tuple((1 - t) ** 2 * a + 2 * (1 - t) * t * c + t * t * b
+                                for a, c, b in zip(ends[0], corner, ends[1])))
+    return result
+
+
+def inside(points, x: float, y: float) -> bool:
+    """Is a spot within the outline through these points?"""
+    result = False
+    for (ax, ay), (bx, by) in zip(points, [*points[1:], points[0]]):
+        if (ay > y) != (by > y) and x < ax + (y - ay) / (by - ay) * (bx - ax):
+            result = not result
+    return result
+
+
+def nearest_edge(points, closed: bool, x: float, y: float) -> tuple[int, float]:
+    """(number of the closest edge, its distance)."""
+    best = (-1, float("inf"))
+    pairs = zip(points, [*points[1:], points[0]] if closed else points[1:])
+    for index, ((ax, ay), (bx, by)) in enumerate(pairs):
+        dx, dy = bx - ax, by - ay
+        length = dx * dx + dy * dy
+        t = max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / length)) if length else 0.0
+        distance = math.hypot(x - ax - t * dx, y - ay - t * dy)
+        if distance < best[1]:
+            best = (index, distance)
+    return best
 
 
 def slots(item: dict) -> tuple[str, ...]:
@@ -131,8 +269,9 @@ def clean(drawing) -> list[dict]:
             kind = entry["type"]
             if kind == "knob" and "axis" in entry.get("inputs", {}):
                 kind = "pot"                  # one knob type did both in an earlier build
-            item = make(kind, entry["x"], entry["y"], entry["w"], entry["h"],
-                        **{n: entry.get(n) for n in ("corner", "positions", "colour", "fill")})
+            settings = {n: entry.get(n) for n in ("corner", "positions", "colour", "fill")}
+            item = make_path(kind, entry["points"], **settings) if kind in PATH_TYPES else \
+                make(kind, entry["x"], entry["y"], entry["w"], entry["h"], **settings)
             text = entry.get("text", "")
             item["text"] = " ".join(text.split())[:80] if isinstance(text, str) else ""
             inputs = entry.get("inputs", {})

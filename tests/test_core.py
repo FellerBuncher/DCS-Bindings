@@ -1165,3 +1165,37 @@ def test_encoders_and_potmeters():
     a, _ = schematics.custom_panel({}, {}, drawing=[encoder])
     b, _ = schematics.custom_panel({}, {}, drawing=[pot])
     assert a.tobytes() != b.tobytes()
+
+
+def test_free_shapes_and_lines():
+    shape = panel.make_path("poly", [(0.1, 0.1), (0.5, 0.1), (0.5, 0.5), (0.1, 0.5)],
+                            fill="#2470c2")
+    assert (shape["x"], shape["y"], shape["w"], shape["h"]) == (0.3, 0.3, 0.4, 0.4)
+    assert panel.cut_corner(shape, 0) and len(shape["points"]) == 5
+    assert panel.insert_point(shape, 2, (0.6, 0.3)) == 3 and shape["w"] == 0.5
+    assert panel.remove_point(shape, 3) and len(shape["points"]) == 5
+    triangle = panel.make_path("poly", [(0, 0), (1, 0), (0, 1)])
+    assert not panel.remove_point(triangle, 0)
+
+    line = panel.make_path("line", [(0.1, 0.8), (0.9, 0.8)], fill="#2470c2")
+    assert line["h"] == 0 and "fill" not in line and not panel.cut_corner(line, 0)
+    panel.reshape(line, 0.9, 0.5, line["w"], line["h"])          # pushed off: stays on the panel
+    assert line["points"] == [[0.2, 0.5], [1.0, 0.5]]
+
+    for kind, count in (("rect", 4), ("circle", 16)):
+        turned = panel.to_path(panel.make(kind, 0.5, 0.5, 0.4, 0.2))
+        assert turned["type"] == "poly" and len(turned["points"]) == count
+        assert (turned["w"], turned["h"]) == (0.4, 0.2)
+    rounded = {**shape, "corner": 2}
+    assert len(panel.path(rounded)) > len(panel.path(shape))
+    assert panel.inside(panel.path(shape), 270, 300) and not panel.inside(panel.path(shape), 5, 5)
+
+    drawing = [shape, line]
+    assert panel.clean(drawing) == drawing
+    broken = [{"type": "poly", "points": [[0, 0], [1, 1]]}, {"type": "line", "points": "x"},
+              {"type": "line", "points": [[0, "a"], [1, 1]]}, {"type": "poly"}]
+    assert panel.clean(broken) == []
+    plain, _ = schematics.custom_panel({}, {}, drawing=[])
+    drawn, _ = schematics.custom_panel({}, {}, drawing=[{**shape, "text": "A"},
+                                                        {**line, "text": "B"}])
+    assert plain.tobytes() != drawn.tobytes()
