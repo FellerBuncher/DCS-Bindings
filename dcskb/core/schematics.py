@@ -164,15 +164,34 @@ def _control(draw, item: dict, names: dict, line, fill, text, face) -> None:
         draw.ellipse((left, top, right, bottom), fill=body, outline=line, width=5)
         draw.ellipse((left + w * .18, top + h * .18, right - w * .18, bottom - h * .18),
                      outline=mark, width=3)
-    elif kind == "knob":
+    elif kind == "knob":                                # encoder: turns for ever, no pointer
+        r = min(w, h) * .36
+        draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=body, outline=line, width=5)
+        for degrees in range(0, 360, 20):                    # knurled edge
+            angle = math.radians(degrees)
+            dx, dy = math.cos(angle), math.sin(angle)
+            draw.line((cx + dx * r * .72, cy + dy * r * .72, cx + dx * r * .92,
+                       cy + dy * r * .92), fill=mark, width=3)
+        for side in (-1, 1):                                 # it can be turned both ways
+            box = (cx - r * 1.3, cy - r * 1.3, cx + r * 1.3, cy + r * 1.3)
+            start, end = (230, 262) if side < 0 else (278, 310)
+            draw.arc(box, start, end, fill=line, width=5)
+            tip = math.radians(start if side < 0 else end)
+            x, y = cx + math.cos(tip) * r * 1.3, cy + math.sin(tip) * r * 1.3
+            along = tip + side * math.pi / 2                 # direction of travel
+            draw.polygon([(x + math.cos(along) * 12, y + math.sin(along) * 12),
+                          (x + math.cos(tip) * 9, y + math.sin(tip) * 9),
+                          (x - math.cos(tip) * 9, y - math.sin(tip) * 9)], fill=line)
+    elif kind == "pot":                                  # potmeter: pointer and two end stops
         r = min(w, h) * .36
         draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=body, outline=line, width=5)
         draw.line((cx, cy - r * .2, cx, cy - r), fill=mark, width=7)        # pointer
         for degrees in range(-225, 46, 45):                                  # scale
             angle = math.radians(degrees)
             dx, dy = math.cos(angle), math.sin(angle)
-            draw.line((cx + dx * r * 1.14, cy + dy * r * 1.14,
-                       cx + dx * r * 1.36, cy + dy * r * 1.36), fill=line, width=4)
+            longer = 1.5 if degrees in (-225, 45) else 1.36
+            draw.line((cx + dx * r * 1.14, cy + dy * r * 1.14, cx + dx * r * longer,
+                       cy + dy * r * longer), fill=line, width=4)
     elif kind == "dial":                                 # a selector with numbered positions
         positions = item["positions"]
         r = min(w, h) * .27

@@ -14,13 +14,13 @@ import re
 
 SIZE = (900, 1000)                       # panel, in drawing pixels
 SHAPE_TYPES = ("square", "rect", "circle")
-CONTROL_TYPES = ("button", "knob", "dial", "slider", "switch2", "switch3")
+CONTROL_TYPES = ("button", "knob", "pot", "dial", "slider", "switch2", "switch3")
 TYPES = SHAPE_TYPES + CONTROL_TYPES
 TYPE_NAMES = {"square": "Square", "rect": "Rectangle", "circle": "Circle", "button": "Button",
-              "knob": "Knob", "dial": "Dial",
+              "knob": "Encoder", "pot": "Potmeter", "dial": "Dial",
               "slider": "Slider", "switch2": "2-pos switch", "switch3": "3-pos switch"}
 DEFAULT_SIZE = {"square": (220, 220), "rect": (340, 200), "circle": (220, 220),
-                "button": (90, 90), "knob": (130, 130), "switch2": (70, 130),
+                "button": (90, 90), "knob": (130, 130), "pot": (130, 130), "switch2": (70, 130),
                 "switch3": (70, 170), "dial": (170, 170), "slider": (70, 250)}
 MIN_SIZE = 40
 CORNERS = (0, 10, 30, 65)                # corner radius of squares and rectangles
@@ -34,7 +34,8 @@ COLOURS = (("Red", "#d0342c"), ("Orange", "#e8821e"), ("Yellow", "#f2c511"),
 _COLOUR = re.compile(r"#[0-9a-f]{6}")
 _DIAL = tuple(f"p{n}" for n in range(1, POSITIONS[-1] + 1))
 # Slot order is also the order in which the editor asks for them.
-SLOTS = {"button": ("press",), "knob": ("left", "right", "press", "axis"),
+# "knob" is a digital encoder (a button per click), "pot" an analog potmeter (an axis).
+SLOTS = {"button": ("press",), "knob": ("left", "right", "press"), "pot": ("axis", "press"),
          "switch2": ("up", "down"), "switch3": ("up", "down", "mid"),
          "dial": _DIAL, "slider": ("axis",)}
 SLOT_NAMES = {"press": "Press", "left": "Turn left", "right": "Turn right", "axis": "Axis",
@@ -46,13 +47,14 @@ SLOT_WORDS = {"press": "Press", "left": "Left", "right": "Right", "axis": "", "u
 # Where each input sits, in object sizes from the centre.
 _OFFSETS = {
     "button": {"press": (0, 0)},
-    "knob": {"left": (-0.45, 0), "right": (0.45, 0), "press": (0, 0), "axis": (0, -0.45)},
+    "knob": {"left": (-0.45, 0), "right": (0.45, 0), "press": (0, 0)},
+    "pot": {"axis": (0, -0.45), "press": (0, 0)},
     "switch2": {"up": (0, -0.34), "down": (0, 0.34)},
     "switch3": {"up": (0, -0.37), "mid": (0, 0), "down": (0, 0.37)},
     "slider": {"axis": (0, 0)},
 }
 # What older versions of this tool and of box files call the control types.
-_LEGACY_SHAPE = {"button": "button", "knob": "rotary", "dial": "rotary", "slider": "rotary",
+_LEGACY_SHAPE = {"button": "button", "knob": "rotary", "pot": "rotary", "dial": "rotary", "slider": "rotary",
                  "switch2": "toggle", "switch3": "toggle"}
 MAX_OBJECTS = 300
 _KEY = re.compile(r"JOY_[A-Z0-9_]{1,24}")
@@ -127,6 +129,8 @@ def clean(drawing) -> list[dict]:
     for entry in drawing[:MAX_OBJECTS] if isinstance(drawing, list) else []:
         try:
             kind = entry["type"]
+            if kind == "knob" and "axis" in entry.get("inputs", {}):
+                kind = "pot"                  # one knob type did both in an earlier build
             item = make(kind, entry["x"], entry["y"], entry["w"], entry["h"],
                         **{n: entry.get(n) for n in ("corner", "positions", "colour", "fill")})
             text = entry.get("text", "")
@@ -185,10 +189,10 @@ def from_panel(panel: dict) -> list[dict]:
     result = []
     for key, (x, y, shape) in panel.items():
         kind = {"toggle": "switch2", "rotary": "knob"}.get(shape, "button")
-        item = make(kind, x, y)
-        slot = {"switch2": "up", "knob": "left"}.get(kind, "press")
         if kind == "knob" and not key.startswith("JOY_BTN"):
-            slot = "axis"
+            kind = "pot"
+        item = make(kind, x, y)
+        slot = {"switch2": "up", "knob": "left", "pot": "axis"}.get(kind, "press")
         item["inputs"][slot] = key
         result.append(item)
     return result

@@ -35,6 +35,9 @@ MANUAL_KEYS = [f"JOY_BTN{n}" for n in range(1, 129)] + \
     [f"JOY_BTN_POV{h}_{w}" for h in (1, 2, 3, 4) for w in "URDL"] + list(AXIS_KEYS)
 TOOLS = ((SELECT, "Select / move"), *((t, panel.TYPE_NAMES[t]) for t in panel.TYPES))
 UNDO_LIMIT = 100
+TOOL_TIPS = {"knob": "Digital knob: sends a button for each click left or right",
+             "pot": "Analog knob (potentiometer): moves an axis between two end stops",
+             "dial": "Rotary selector with fixed positions"}
 CUSTOM = "custom"
 ASK = {"press": "press it", "left": "turn it LEFT", "right": "turn it RIGHT",
        "axis": "turn it", "up": "flip it UP", "down": "flip it DOWN",
@@ -106,6 +109,7 @@ class ButtonBoxTool(QMainWindow):
             choice = QPushButton(label)
             choice.setCheckable(True)
             choice.setProperty("tool", value)
+            choice.setToolTip(TOOL_TIPS.get(value, ""))
             choice.setChecked(value == "button")
             choice.clicked.connect(lambda _=False, v=value: self.set_tool(v))
             self.tool_group.addButton(choice)
@@ -588,8 +592,7 @@ class ButtonBoxTool(QMainWindow):
             self._say("Select a control first.", "info")
             return
         self.cancel(keep=True)
-        self.queue = [s for s in panel.slots(item)
-                      if not (s == "axis" and item["type"] == "knob")]
+        self.queue = list(panel.slots(item))
         if item["type"] == "dial":       # it rests on 1 at the start, so ask for that one last
             self.queue = self.queue[1:] + self.queue[:1]
         self._next()
@@ -628,7 +631,7 @@ class ButtonBoxTool(QMainWindow):
             self.detector.feed(time.monotonic(), states)
         self._update()
         verb = ASK[self.slot]
-        if item["type"] == "knob" and self.slot == "press":
+        if item["type"] in ("knob", "pot") and self.slot == "press":
             verb = "push the knob in"
         elif item["type"] == "slider":
             verb = "move the slider"
@@ -684,16 +687,21 @@ class ButtonBoxTool(QMainWindow):
         if self.owner(key)[0] >= 0 and self.owner(key) != (self.selected, self.slot):
             self._say(f"{key_label(key)} is already used by another control.", "warn")
             return
+        analog = key in AXIS_KEYS
+        if analog and item["type"] == "knob" and item["inputs"]:
+            self._say(f"{key_label(key)} is an axis, and an encoder sends buttons. Use a potmeter "
+                      f"for it.", "warn")
+            return
         self._remember()
-        if key in AXIS_KEYS and self.slot != "axis":
-            if item["type"] == "button" and not item["inputs"]:      # it is a knob after all
-                width, height = panel.DEFAULT_SIZE["knob"]
-                item.update(type="knob", w=round(width / panel.SIZE[0], 4),
-                            h=round(height / panel.SIZE[1], 4))
-                self.queue = []
-            if item["type"] == "knob":
-                self.slot = "axis"
-                self.queue = [s for s in self.queue if s == "press"]
+        # What it sends tells what it is, as long as nothing is wired to it yet.
+        if not item["inputs"] and analog and item["type"] in ("button", "knob"):
+            self.queue = ["press"] if item["type"] == "knob" and self.waiting else []
+            self._become(item, "pot")
+            self.slot = "axis"
+        elif not item["inputs"] and not analog and item["type"] == "pot" and self.slot == "axis":
+            self.queue = ["right", "press"] if self.waiting else []
+            self._become(item, "knob")
+            self.slot = "left"
         old = item["inputs"].get(self.slot)
         item["inputs"][self.slot] = key
         if old and old != key:
@@ -715,6 +723,12 @@ class ButtonBoxTool(QMainWindow):
             self._say(f"Got it: {key_label(key)}.", "ok")
         self.flash(key)
 
+    @staticmethod
+    def _become(item: dict, kind: str):
+        width, height = panel.DEFAULT_SIZE[kind]
+        item.update(type=kind, w=round(width / panel.SIZE[0], 4),
+                    h=round(height / panel.SIZE[1], 4))
+
     def change_type(self, kind: str):
         item = self.current()
         if not item or kind == item["type"]:
@@ -727,7 +741,7 @@ class ButtonBoxTool(QMainWindow):
         if kind in panel.CONTROL_TYPES:
             width, height = panel.standard_size(kind, item.get("positions", 0))
             item.update(w=round(width / panel.SIZE[0], 4), h=round(height / panel.SIZE[1], 4))
-        slots = [s for s in panel.slots(item) if not (s == "axis" and kind == "knob")]
+        slots = list(panel.slots(item))
         item["inputs"] = dict(zip(slots, wired))
         for key in wired[len(slots):]:                   # no room left for these
             self.names.pop(key, None)
@@ -875,9 +889,6 @@ class ButtonBoxTool(QMainWindow):
             title = item["text"] or f"{panel.TYPE_NAMES[kind]} {counts[kind]}"
             for slot in panel.slots(item):
                 key = item["inputs"].get(slot, "")
-                if not key and slot == "axis" and kind == "knob" \
-                        and (index, slot) != (self.selected, self.slot):
-                    continue
                 row = self.table.rowCount()
                 self.table.insertRow(row)
                 missing = "  (not on photo)" if self.photo and key and \

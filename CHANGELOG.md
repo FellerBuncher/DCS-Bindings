@@ -3,7 +3,7 @@
 ## Unreleased
 
 - DCS-ButtonBox: draw the panel in the tool with squares, rectangles and circles, and place
-  buttons, knobs, sliders, 2 to 30 position dials, 2-position and 3-position switches. Squares and
+  buttons, digital encoders, analog potmeters, sliders, 2 to 30 position dials, 2-position and 3-position switches. Squares and
   rectangles can have sharp to very round corners. Each control asks for its own inputs, with
   move, resize, duplicate and undo. Boxes saved by 1.0.0 open unchanged.
 - DCS-ButtonBox: a colour per control and outline, and a fill colour for shapes.

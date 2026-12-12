@@ -132,9 +132,11 @@ result and the page count; *Cancel* changes nothing.
 A separate program, `dist\DCS-ButtonBox.exe` (or *New button box* on **Hardware Detection**, which
 opens it too).
 
-1. Pick **Button**, **Knob**, **Dial** (a selector; type 2 to 30 in *Positions*), **Slider**
+1. Pick **Button**, **Encoder** (digital knob: a button per click), **Potmeter** (analog knob:
+   an axis), **Dial** (a selector; type 2 to 30 in *Positions*), **Slider**
    (set *Direction*), **2-pos switch** or **3-pos switch** and click where it sits.
-2. The tool asks for each thing it can send (switch up, down, middle; knob left, right, push).
+2. The tool asks for each thing it can send (switch up, down, middle; encoder left, right, push; potmeter
+   turn, push).
    Do it on your box; *Skip* the ones that send nothing. A knob or slider that moves an axis is
    recognised by itself. The first press also picks the device.
 3. Type its label (for example *Gear*; the inputs become *Gear Up*, *Gear Down*) and place the

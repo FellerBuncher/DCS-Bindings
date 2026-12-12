@@ -1150,3 +1150,18 @@ def test_saved_setups(tmp_path):
     assert not mine.exists()
     with pytest.raises(ValueError):
         setups.save(config, "  ")
+
+
+def test_encoders_and_potmeters():
+    encoder, pot = panel.make("knob", 0.3, 0.5), panel.make("pot", 0.3, 0.5)
+    assert panel.slots(encoder) == ("left", "right", "press")
+    assert panel.slots(pot) == ("axis", "press")
+    old = {**encoder, "inputs": {"axis": "JOY_Z", "press": "JOY_BTN1"}}   # earlier build
+    cleaned = panel.clean([old])[0]
+    assert cleaned["type"] == "pot" and cleaned["inputs"] == old["inputs"]
+    kinds = [o["type"] for o in panel.from_panel(
+        {"JOY_X": [0.2, 0.2, "rotary"], "JOY_BTN1": [0.5, 0.5, "rotary"]})]
+    assert kinds == ["pot", "knob"]
+    a, _ = schematics.custom_panel({}, {}, drawing=[encoder])
+    b, _ = schematics.custom_panel({}, {}, drawing=[pot])
+    assert a.tobytes() != b.tobytes()
