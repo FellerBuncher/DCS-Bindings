@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
+from dcskb.core import panel, schematics
 from dcskb.core import backup, cleanup, images, installer, luatable, reminder
 from dcskb.core.detect import connected_devices, detect_installations
 from dcskb.core.gripmap import suggest, translate
@@ -919,3 +920,50 @@ def test_damaged_backup_changes_nothing(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="damaged"):
         service.restore_backup(made, {"FA-18C_hornet"})
     assert target.read_text() == "mine" and len(service.backups()) == 1
+
+
+def test_panel_drawing_inputs_follow_their_object():
+    switch = panel.make("switch3", 0.5, 0.5)
+    switch.update(text="Gear", inputs={"up": "JOY_BTN1"})
+    assert panel.spots([switch])["JOY_BTN1"] == [0.5, 0.5, "toggle"]      # alone: in the middle
+    switch["inputs"]["down"] = "JOY_BTN2"
+    spots = panel.spots([switch])
+    assert spots["JOY_BTN1"][1] < 0.5 < spots["JOY_BTN2"][1]
+    assert panel.input_name(switch, "mid") == "Gear Mid"
+
+    old = {"JOY_BTN1": [0.2, 0.2, "button"], "JOY_BTN2": [0.5, 0.5, "toggle"],
+           "JOY_X": [0.8, 0.8, "rotary"]}
+    assert panel.spots(panel.from_panel(old)) == old                      # saved by 1.0.0
+
+    bad = [{"type": "laser", "x": 0, "y": 0, "w": 1, "h": 1}, "nonsense",
+           {"type": "knob", "x": "?", "y": 0, "w": 1, "h": 1},
+           {"type": "button", "x": 5, "y": -1, "w": 0.1, "h": 0.1, "text": 7,
+            "inputs": {"press": "../x", "left": "JOY_BTN3"}},
+           {"type": "button", "x": 0.5, "y": 0.5, "w": 0.1, "h": 0.1,
+            "inputs": {"press": "JOY_BTN4"}},
+           {"type": "button", "x": 0.6, "y": 0.5, "w": 0.1, "h": 0.1,
+            "inputs": {"press": "JOY_BTN4"}}]
+    cleaned = panel.clean(bad)
+    assert [o["inputs"] for o in cleaned] == [{}, {"press": "JOY_BTN4"}, {}]
+    assert (cleaned[0]["x"], cleaned[0]["y"], cleaned[0]["text"]) == (1.0, 0.0, "")
+
+
+def test_drawn_box_is_saved_shared_and_rendered(tmp_path):
+    maker = KneeboardService(Config(tmp_path / "a"))
+    frame = panel.make("rect", 0.5, 0.3, 0.8, 0.4, "ENGINE START")
+    knob = panel.make("knob", 0.5, 0.3, text="Heading")
+    knob["inputs"] = {"left": "JOY_BTN1", "right": "JOY_BTN2"}
+    box = Item(maker.hardware.new_custom_id(), "Drawn", drawing=[frame, knob],
+               panel=panel.spots([frame, knob]))
+    maker.hardware.save_custom(box)
+    shared = tmp_path / "drawn.dcsbox"
+    maker.export_box(box.id, shared)
+    other = KneeboardService(Config(tmp_path / "b"))
+    item, _ = other.import_box(shared)
+    reloaded = KneeboardService(Config(tmp_path / "b")).custom_boxes()[0]
+    assert item.drawing == reloaded.drawing == [frame, knob]
+
+    image, spots = schematics.custom_panel(item.panel, {}, drawing=item.drawing)
+    assert set(spots) == {"JOY_BTN1", "JOY_BTN2"}
+    plain, _ = schematics.custom_panel(item.panel, {}, drawing=[knob])
+    assert image.tobytes() != plain.tobytes()                             # the frame is drawn

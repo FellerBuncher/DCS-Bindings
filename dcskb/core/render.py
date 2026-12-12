@@ -47,6 +47,7 @@ class PageSet:
     names: dict = field(default_factory=dict)      # control names for the panel
     views: list = field(default_factory=list)      # [(image path, {key: point}), ...]
     position: str = ""                             # which of several like controllers
+    drawing: list = field(default_factory=list)    # shapes and controls of a button box
 
 
 @lru_cache(maxsize=64)
@@ -152,9 +153,9 @@ def _diagram_source(spec: PageSet, theme) -> tuple[Image.Image, dict] | None:
             photo = None
     if photo and (spec.hotspots or spec.prefer_photo):
         return photo, spec.hotspots
-    if spec.panel:
+    if spec.panel or spec.drawing:
         return schematics.custom_panel(spec.panel, spec.names, theme["outline"], theme["shape"],
-                                       theme["text"])
+                                       theme["text"], spec.drawing)
     drawn = schematics.build(spec.layout, theme["outline"], theme["shape"])
     if drawn:
         return drawn

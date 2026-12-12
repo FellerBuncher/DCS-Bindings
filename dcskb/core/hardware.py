@@ -13,6 +13,8 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from . import panel as panel_drawing
+
 BUILTIN = Path(__file__).resolve().parent.parent / "data" / "hardware.json"
 NO_GRIP = "none"
 CUSTOM_PREFIX = "custom_"
@@ -36,6 +38,7 @@ class Item:
     image_urls: list[str] = field(default_factory=list)    # reviewed product photos
     panel: dict = field(default_factory=dict)      # DCS key -> [x, y, shape], 0..1
     custom: bool = False                           # made in the button box editor
+    drawing: list = field(default_factory=list)    # shapes and controls, see panel.py
 
     @property
     def full_name(self) -> str:
@@ -86,6 +89,7 @@ class HardwareDatabase:
             grips = [Item.from_dict(d, "grip") for d in data.get("grips", [])]
             for item in components + grips:
                 item.panel = _clean_panel(item.panel)
+                item.drawing = panel_drawing.clean(item.drawing)
                 for pattern in item.match + ([item.name_hint] if item.name_hint else []):
                     re.compile(pattern)
         except (OSError, ValueError, TypeError, AttributeError, re.error) as exc:
@@ -121,6 +125,7 @@ class HardwareDatabase:
         path = self._custom_path(item.id)
         item.custom = True
         item.panel = _clean_panel(item.panel)
+        item.drawing = panel_drawing.clean(item.drawing)
         data = {key: value for key, value in asdict(item).items() if value}
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_suffix(".tmp")

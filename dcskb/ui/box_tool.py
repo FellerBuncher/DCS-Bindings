@@ -1,125 +1,42 @@
-"""DCS-ButtonBox: build a button box by clicking where a control is and then pressing it."""
+"""DCS-ButtonBox: draw your button box, then press each control to wire it up."""
 from __future__ import annotations
 
-import math
+import copy
 import re
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, QTimer, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QPainter, QPen, QPixmap, QShortcut
+from PySide6.QtCore import QTimer, Qt
+from PySide6.QtGui import QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QFileDialog,
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow,
-                               QMessageBox, QRadioButton, QTableWidget, QTableWidgetItem,
+                               QMessageBox, QPushButton, QTableWidget, QTableWidgetItem,
                                QVBoxLayout, QWidget)
 
 from .. import __version__
-from ..core import schematics
+from ..core import panel, schematics
 from ..core.boxshare import EXTENSION, device_name_from_match
-from ..core.hardware import SHAPES, Item
+from ..core.hardware import Item
 from ..core.images import ALLOWED_UPLOADS, decode_image
 from ..core.livepad import AXIS_KEYS, ControllerReader, PressDetector
 from ..core.models import Device
 from ..core.naming import key_label, key_sort
-from ..core.render import badge_text
 from ..core.service import KneeboardService
 from .common import button, hint, pixmap
+from .panel_board import GRID, SELECT, Board
 from .theme import colour, stylesheet
 
 TOOL_NAME = "DCS-ButtonBox"
 DATA = Path(__file__).resolve().parent.parent / "data"
-SHAPE_NAMES = {"button": "Button", "toggle": "Toggle switch", "rotary": "Knob / rotary"}
 MANUAL_KEYS = [f"JOY_BTN{n}" for n in range(1, 129)] + \
     [f"JOY_BTN_POV{h}_{w}" for h in (1, 2, 3, 4) for w in "URDL"] + list(AXIS_KEYS)
-RADIUS = 15
-
-
-class Board(QWidget):
-    """The panel (or photo) with a marker per control."""
-    clicked_empty = Signal(float, float)
-    selected = Signal(str)
-    moved = Signal(str, float, float)
-
-    def __init__(self):
-        super().__init__()
-        self.background = QPixmap()
-        self.points: dict[str, list] = {}
-        self.current = ""
-        self.flash = ""
-        self.pending: tuple | None = None
-        self.blink = False
-        self._dragging = ""
-        self.setMinimumSize(520, 560)
-        self.setCursor(Qt.PointingHandCursor)
-
-    def area(self) -> QRectF:
-        if self.background.isNull():
-            return QRectF()
-        size = self.background.size().scaled(self.size(), Qt.KeepAspectRatio)
-        return QRectF((self.width() - size.width()) / 2, (self.height() - size.height()) / 2,
-                      size.width(), size.height())
-
-    def centre(self, point) -> QPointF:
-        area = self.area()
-        return QPointF(area.x() + point[0] * area.width(), area.y() + point[1] * area.height())
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.setRenderHint(QPainter.SmoothPixmapTransform)
-        if self.background.isNull():
-            return
-        painter.drawPixmap(self.area().toRect(), self.background)
-        painter.setFont(QFont("Segoe UI", 9, QFont.Bold))
-        for key, point in self.points.items():
-            fill = "#1d8a4c" if key == self.flash else \
-                "#1668a8" if key == self.current else "#c8461e"
-            radius = RADIUS + 7 if key == self.flash else RADIUS
-            painter.setBrush(QColor(fill))
-            painter.setPen(QPen(QColor("white"), 2))
-            centre = self.centre(point)
-            painter.drawEllipse(centre, radius, radius)
-            painter.drawText(QRectF(centre.x() - 20, centre.y() - 10, 40, 20),
-                             Qt.AlignCenter, badge_text(key))
-        if self.pending:
-            centre = self.centre(self.pending)
-            painter.setBrush(QColor("#e6a23c" if self.blink else "#fff2d6"))
-            painter.setPen(QPen(QColor("#a4650a"), 3))
-            painter.drawEllipse(centre, RADIUS + 6, RADIUS + 6)
-            painter.setPen(QColor("#222222"))
-            painter.drawText(QRectF(centre.x() - 20, centre.y() - 10, 40, 20), Qt.AlignCenter, "?")
-
-    def _spot(self, position):
-        area = self.area()
-        if area.isEmpty():
-            return None
-        return (min(1.0, max(0.0, (position.x() - area.x()) / area.width())),
-                min(1.0, max(0.0, (position.y() - area.y()) / area.height())))
-
-    def mousePressEvent(self, event):
-        self.setFocus()
-        if event.button() != Qt.LeftButton or not self.area().contains(event.position()):
-            return
-        for key, point in reversed(list(self.points.items())):
-            delta = self.centre(point) - event.position()
-            if math.hypot(delta.x(), delta.y()) <= RADIUS:
-                self._dragging = key
-                self._pressed_at = event.position()
-                self.selected.emit(key)
-                return
-        if spot := self._spot(event.position()):
-            self.clicked_empty.emit(*spot)
-
-    def mouseMoveEvent(self, event):
-        if not self._dragging or (event.position() - self._pressed_at).manhattanLength() < 5:
-            return
-        if spot := self._spot(event.position()):
-            self.moved.emit(self._dragging, *spot)
-
-    def mouseReleaseEvent(self, event):
-        self._dragging = ""
+TOOLS = ((SELECT, "Select / move"), *((t, panel.TYPE_NAMES[t]) for t in panel.TYPES))
+UNDO_LIMIT = 100
+ASK = {"press": "press it", "left": "turn it LEFT", "right": "turn it RIGHT",
+       "axis": "turn it", "up": "flip it UP", "down": "flip it DOWN",
+       "mid": "put it back in the MIDDLE"}
 
 
 class ButtonBoxTool(QMainWindow):
@@ -132,11 +49,11 @@ class ButtonBoxTool(QMainWindow):
         self.reader: ControllerReader | None = None
         self.detector = PressDetector()
         self.waiting = False
-        self.retarget = ""                       # existing control that is being re-pressed
+        self.queue: list[str] = []               # inputs still to ask for on this control
         self._flash_until = 0.0
         self.setWindowTitle(f"{TOOL_NAME} {__version__}")
         self.setWindowIcon(QIcon(str(DATA / "app.ico")))
-        self.resize(1200, 780)
+        self.resize(1320, 840)
         self._reset_model()
         self._build()
         self.setStyleSheet(stylesheet(self.service.config["theme"]))
@@ -173,24 +90,41 @@ class ButtonBoxTool(QMainWindow):
         top.addWidget(button("Export…", self._export))
 
         tools = QHBoxLayout()
+        tools.setSpacing(4)
         layout.addLayout(tools)
-        tools.addWidget(QLabel("What you add next:"))
-        self.shape_group = QButtonGroup(self)
-        for value in SHAPES:
-            radio = QRadioButton(SHAPE_NAMES[value])
-            radio.setProperty("shape", value)
-            self.shape_group.addButton(radio)
-            tools.addWidget(radio)
-        self.shape_group.buttons()[0].setChecked(True)
-        tools.addSpacing(18)
+        self.tool_group = QButtonGroup(self)
+        for value, label in TOOLS:
+            if value in (panel.SHAPE_TYPES[0], panel.CONTROL_TYPES[0]):
+                tools.addSpacing(14)
+            choice = QPushButton(label)
+            choice.setCheckable(True)
+            choice.setProperty("tool", value)
+            choice.setChecked(value == "button")
+            choice.clicked.connect(lambda _=False, v=value: self.set_tool(v))
+            self.tool_group.addButton(choice)
+            tools.addWidget(choice)
+        tools.addStretch()
+        tools.addWidget(button("Undo", self.undo))
+
+        options = QHBoxLayout()
+        layout.addLayout(options)
+        self.ask = QCheckBox("Ask me to press a control as soon as I place it")
+        self.ask.setChecked(True)
+        options.addWidget(self.ask)
+        options.addSpacing(14)
+        self.snap = QCheckBox("Snap to grid")
+        self.snap.setChecked(True)
+        self.snap.toggled.connect(lambda on: setattr(self.board, "snap", on))
+        options.addWidget(self.snap)
+        options.addSpacing(14)
         self.axes = QCheckBox("Detect knobs and sliders that move an axis")
         self.axes.setChecked(True)
         self.axes.toggled.connect(self._axes_changed)
-        tools.addWidget(self.axes)
-        tools.addStretch()
-        tools.addWidget(button("Use a photo…", self._choose_photo))
+        options.addWidget(self.axes)
+        options.addStretch()
+        options.addWidget(button("Use a photo…", self._choose_photo))
         self.drawn_button = button("Use drawn panel", self._clear_photo)
-        tools.addWidget(self.drawn_button)
+        options.addWidget(self.drawn_button)
 
         self.banner = QLabel()
         self.banner.setWordWrap(True)
@@ -201,43 +135,62 @@ class ButtonBoxTool(QMainWindow):
         middle = QHBoxLayout()
         layout.addLayout(middle, 1)
         self.board = Board()
-        self.board.clicked_empty.connect(self.click_panel)
-        self.board.selected.connect(self.select)
-        self.board.moved.connect(self._move)
+        self.board.placed.connect(self.add_object)
+        self.board.chosen.connect(self.choose)
+        self.board.drag_started.connect(self._remember)
+        self.board.geometry_changed.connect(self.set_geometry)
+        self.board.spot_clicked.connect(self.click_photo)
+        self.board.spot_moved.connect(self._move_spot)
+        self.board.nudged.connect(self.nudge)
         middle.addWidget(self.board, 3)
 
         side = QVBoxLayout()
-        middle.addLayout(side, 2)
+        middle.addLayout(side, 3)
         device_row = QHBoxLayout()
         self.device_label = hint("")
         device_row.addWidget(self.device_label, 1)
         device_row.addWidget(button("Change device", self._forget_device))
         device_row.addWidget(button("Rescan", self.open_controllers))
         side.addLayout(device_row)
-        self.table = QTableWidget(0, 3)
-        self.table.setHorizontalHeaderLabels(["Input", "Name", "Type"])
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(["Control", "Does", "Input", "Name (editable)"])
         self.table.verticalHeader().hide()
-        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
-        self.table.setColumnWidth(0, 100)
-        self.table.setColumnWidth(2, 120)
-        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
+        self.table.setColumnWidth(0, 120)
+        self.table.setColumnWidth(1, 90)
+        self.table.setColumnWidth(2, 90)
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.setSelectionMode(QTableWidget.SingleSelection)
         self.table.cellClicked.connect(
-            lambda row, _: self.select(self.table.item(row, 0).data(Qt.UserRole)))
+            lambda row, _: self.choose(*self.table.item(row, 0).data(Qt.UserRole)))
+        self.table.itemChanged.connect(self._rename)
         side.addWidget(self.table, 1)
 
         edit = QHBoxLayout()
-        edit.addWidget(QLabel("Label"))
+        self.kind = QComboBox()
+        self.kind.setMinimumWidth(130)
+        self.kind.activated.connect(lambda _: self.change_type(self.kind.currentData()))
+        edit.addWidget(self.kind)
         self.label = QLineEdit()
-        self.label.setPlaceholderText("what is printed on the box")
+        self.label.setPlaceholderText("label, e.g. Gear")
         self.label.textEdited.connect(self._relabel)
         self.label.returnPressed.connect(self.board.setFocus)
         edit.addWidget(self.label, 1)
         side.addLayout(edit)
         edit = QHBoxLayout()
-        edit.addWidget(button("Press again", self.press_again))
-        edit.addWidget(button("Delete", self.delete_selected))
+        self.press_button = button("Press this input", self.press_again)
+        self.all_button = button("Press all", self.wire_selected)
+        self.skip_button = button("Skip", self.skip)
+        self.clear_button = button("Unwire", self.clear_input)
+        for widget in (self.press_button, self.all_button, self.skip_button, self.clear_button):
+            edit.addWidget(widget)
+        edit.addStretch()
+        side.addLayout(edit)
+        edit = QHBoxLayout()
+        self.copy_button = button("Duplicate", self.duplicate_selected)
+        self.delete_button = button("Delete", self.delete_selected)
+        edit.addWidget(self.copy_button)
+        edit.addWidget(self.delete_button)
         edit.addStretch()
         edit.addWidget(QLabel("or set by hand:"))
         self.manual = QComboBox()
@@ -255,28 +208,49 @@ class ButtonBoxTool(QMainWindow):
         bottom.addWidget(button("Close", self.close))
         bottom.addWidget(button("Save button box", self.save, primary=True))
 
-        QShortcut(QKeySequence(Qt.Key_Escape), self, self.cancel)
+        QShortcut(QKeySequence(Qt.Key_Escape), self, self._escape)
         QShortcut(QKeySequence(Qt.Key_Delete), self.board, self.delete_selected,
                   context=Qt.WidgetShortcut)
+        QShortcut(QKeySequence.Undo, self, self.undo)
+        QShortcut(QKeySequence("Ctrl+D"), self, self.duplicate_selected)
 
     # -- model ---------------------------------------------------------------
     def _reset_model(self):
         self.item: Item | None = None
         self.item_id = ""
+        self.objects: list[dict] = []
         self.names: dict[str, str] = {}
-        self.shapes: dict[str, str] = {}
-        self.panel_points: dict[str, list] = {}
         self.photo_points: dict[str, list] = {}
         self.photo: Path | None = None
         self.device_id = ""
-        self.current = ""
+        self.selected = -1
+        self.slot = ""
+        self.spot: tuple | None = None           # where the photo was clicked
+        self.history: list = []
+        self.typing = None                       # object whose label is being typed
         self.dirty = False
 
     def keys(self) -> list[str]:
-        return sorted(set(self.shapes) | set(self.names), key=key_sort)
+        return sorted(panel.spots(self.objects), key=key_sort)
+
+    def current(self) -> dict | None:
+        return self.objects[self.selected] if 0 <= self.selected < len(self.objects) else None
+
+    def current_key(self) -> str:
+        item = self.current()
+        return item["inputs"].get(self.slot, "") if item else ""
+
+    def owner(self, key: str) -> tuple[int, str]:
+        for index, item in enumerate(self.objects):
+            for slot, wired in item["inputs"].items():
+                if wired == key:
+                    return index, slot
+        return -1, ""
 
     def points(self) -> dict:
-        return self.photo_points if self.photo else self.panel_points
+        if self.photo:
+            return self.photo_points
+        return {k: [x, y] for k, (x, y, _) in panel.spots(self.objects).items()}
 
     def load_box(self, box_id: str):
         self.cancel()
@@ -286,14 +260,19 @@ class ButtonBoxTool(QMainWindow):
             self.item, self.item_id = box, box.id
             image_id = f"hw:{box.id}"
             self.names = {**box.controls, **self.service.config["control_names"].get(image_id, {})}
-            for key, (x, y, shape) in box.panel.items():
-                self.panel_points[key], self.shapes[key] = [x, y], shape
             self.photo = self.service.images.selected(image_id)
             saved = self.service.hotspot_views(image_id)
             if self.photo:
                 self.photo_points = {k: list(v) for k, v in saved.get(str(self.photo), {}).items()}
-            for key in [*self.names, *self.photo_points]:
-                self.shapes.setdefault(key, "button")
+            if box.drawing:
+                self.objects = copy.deepcopy(box.drawing)
+            else:                                # saved by a version without drawing
+                marked = dict(box.panel)
+                for key, (x, y) in self.photo_points.items():
+                    marked.setdefault(key, [x, y, "button"])
+                self.objects = panel.from_panel(marked)
+                for item in self.objects:
+                    item["text"] = self.names.get(next(iter(item["inputs"].values())), "")
         else:
             self.item_id = self.service.hardware.new_custom_id()
         self.name.setText(self.item.name if self.item else "")
@@ -330,6 +309,23 @@ class ButtonBoxTool(QMainWindow):
             return
         self.load_box(wanted)
 
+    # -- undo ------------------------------------------------------------------
+    def _remember(self):
+        self.typing = None
+        state = copy.deepcopy((self.objects, self.names, self.photo_points))
+        if not self.history or self.history[-1] != state:
+            self.history = [*self.history, state][-UNDO_LIMIT:]
+
+    def undo(self):
+        self.cancel()
+        if not self.history:
+            self._say("Nothing to undo.", "info")
+            return
+        self.objects, self.names, self.photo_points = self.history.pop()
+        self.typing = None
+        self.selected, self.slot = -1, ""
+        self._changed()
+
     # -- controllers -----------------------------------------------------------
     def open_controllers(self):
         if not self.listen:
@@ -363,12 +359,12 @@ class ButtonBoxTool(QMainWindow):
 
     def input_seen(self, device_id: str, key: str):
         if self.waiting:
-            owner = key if key in self.shapes and key != self.retarget else ""
-            if owner:
+            index, slot = self.owner(key)
+            if index >= 0 and (index, slot) != (self.selected, self.slot):
                 self.flash(key)
                 self._say(f"{key_label(key)} is already on the panel"
                           f"{f' as “{self.names[key]}”' if self.names.get(key) else ''}. "
-                          f"Press a different one, or Esc to cancel.", "warn")
+                          f"Use a different one, press Skip, or Esc to stop.", "warn")
                 return
             if not self.device_id:
                 self.device_id = device_id
@@ -377,14 +373,14 @@ class ButtonBoxTool(QMainWindow):
                 if not self.item:
                     self.auto.setChecked(twins == 1 and not re.match(r"(?i)generic|usb", name))
             self.assign(key)
-        elif key in self.shapes:
-            self.select(key)
+        elif self.owner(key)[0] >= 0:
+            self.choose(*self.owner(key))
             self.flash(key)
             self._say(f"You pressed {key_label(key)}"
                       f"{f' – “{self.names[key]}”' if self.names.get(key) else ''}.", "ok")
         else:
-            self._say(f"{key_label(key)} is not on the panel yet: click where it is, then press "
-                      f"it again.", "info")
+            self._say(f"{key_label(key)} is not on the panel yet: place a control, or select "
+                      f"one and press it again.", "info")
 
     def flash(self, key: str):
         self.board.flash = key
@@ -400,29 +396,94 @@ class ButtonBoxTool(QMainWindow):
         self.detector.axes = on
         self.detector.reset()
 
-    # -- editing -------------------------------------------------------------
-    def click_panel(self, x: float, y: float):
+    # -- drawing and wiring --------------------------------------------------
+    def set_tool(self, tool: str):
+        self.cancel()
+        for choice in self.tool_group.buttons():
+            choice.setChecked(choice.property("tool") == tool)
+        self.board.set_tool(tool)
+
+    def add_object(self, kind: str, x: float, y: float, w=None, h=None):
+        self.cancel()
+        self._remember()
+        self.objects.append(panel.make(kind, x, y, w, h))
+        self.selected, self.slot = len(self.objects) - 1, ""
+        self.dirty = True
+        if kind in panel.CONTROL_TYPES:
+            self.slot = panel.SLOTS[kind][0]
+            if self.ask.isChecked():
+                self.wire_selected()
+                return
+        self._update()
+
+    def click_photo(self, x: float, y: float):
+        """On a photo you point at a control instead of drawing it."""
         if self.waiting:                             # just move the waiting spot
-            self.board.pending = (x, y)
+            self.spot = self.board.pending = (x, y)
             self.board.update()
             return
-        if self.current and self.current not in self.points():
-            self.points()[self.current] = [round(x, 4), round(y, 4)]    # place on this view
+        key = self.current_key()
+        if key and key not in self.photo_points:     # place a wired input on this photo
+            self._remember()
+            self.photo_points[key] = [round(x, 4), round(y, 4)]
             self._changed()
             return
-        self.retarget = ""
-        self._wait((x, y))
+        self._remember()
+        kind = self.board.tool if self.board.tool in panel.CONTROL_TYPES else "button"
+        self.objects.append(panel.make(kind, x, y))
+        self.selected, self.spot = len(self.objects) - 1, (x, y)
+        self.dirty = True
+        self.wire_selected()
+
+    def choose(self, index: int, slot: str = ""):
+        self.cancel()
+        if 0 <= index < len(self.objects):
+            item = self.objects[index]
+            self.selected = index
+            self.slot = slot or next(iter(item["inputs"]),
+                                     next(iter(panel.SLOTS.get(item["type"], ())), ""))
+        else:
+            self.selected, self.slot = -1, ""
+        self.spot = None
+        self._update()
+        if self.photo and self.current_key() and self.current_key() not in self.photo_points:
+            self._say("This input has no spot on the photo yet: click where it is.", "info")
+
+    def wire_selected(self):
+        item = self.current()
+        if not item or item["type"] not in panel.CONTROL_TYPES:
+            self._say("Select a button, knob or switch first.", "info")
+            return
+        self.cancel(keep=True)
+        self.queue = [s for s in panel.SLOTS[item["type"]] if s != "axis"]
+        self._next()
 
     def press_again(self):
-        if not self.current:
-            self._say("Select a control first.", "info")
+        if not self.current() or not self.slot:
+            self._say("Select a button, knob or switch first.", "info")
             return
-        self.retarget = self.current
-        self._wait(tuple(self.points().get(self.current, (0.5, 0.5))))
+        self.cancel(keep=True)
+        self.queue = [self.slot]
+        self._next()
 
-    def _wait(self, spot):
+    def skip(self):
+        if self.waiting:
+            self._next()
+
+    def _next(self):
+        """Ask for the next input of the selected control, or finish."""
+        if not self.queue:
+            self._finish()
+            return
+        item = self.current()
+        self.slot = self.queue.pop(0)
         self.waiting = True
-        self.board.pending = spot
+        if self.photo:
+            self.board.pending = self.spot or self.photo_points.get(
+                item["inputs"].get(self.slot), (item["x"], item["y"]))
+        else:                                   # show where this input will sit
+            self.board.pending = panel.slot_point(
+                {**item, "inputs": dict.fromkeys(panel.SLOTS[item["type"]])}, self.slot)
         self.detector.reset()
         if self.reader:                      # note what is already held, right now
             states = self.reader.read()
@@ -430,79 +491,194 @@ class ButtonBoxTool(QMainWindow):
                 states = {k: v for k, v in states.items() if k == self.device_id}
             self.detector.feed(time.monotonic(), states)
         self._update()
-        shape = self.shape_group.checkedButton().property("shape")
-        verb = {"button": "press the button", "toggle": "flip the switch",
-                "rotary": "turn the knob"}[shape]
-        who = "on your box" if self.device_id else "on your box (this also tells which device it is)"
-        self._say(f"Now {verb} {who} …   (Esc cancels)", "wait")
+        verb = ASK[self.slot]
+        if item["type"] == "knob" and self.slot == "press":
+            verb = "push the knob in"
+        more = f"  {len(self.queue)} more after this." if self.queue else ""
+        who = "" if self.device_id else " (this also tells which device your box is)"
+        self._say(f"{panel.TYPE_NAMES[item['type']]}: {verb}{who} …   "
+                  f"Skip if it sends nothing, Esc stops.{more}", "wait")
 
-    def cancel(self):
-        if getattr(self, "waiting", False):
-            self.waiting, self.retarget = False, ""
-            self.board.pending = None
-            self._update()
+    def _finish(self):
+        item = self.current()
+        self.waiting, self.board.pending, self.spot = False, None, None
+        wired = item["inputs"] if item else {}
+        if self.slot not in wired:
+            self.slot = next(iter(wired), self.slot)
+        self._update()
+        if wired:
+            self.label.setFocus()
+            self.label.selectAll()
+            got = ", ".join(key_label(k) for k in wired.values())
+            self._say(f"Got it: {got}. Type a label if you like, then place the next control.", "ok")
+        else:
+            self._say("Not wired yet. Select it and use Press all when you like.", "info")
+
+    def cancel(self, keep: bool = False):
+        if not getattr(self, "waiting", False):
+            return
+        self.waiting, self.queue, self.board.pending = False, [], None
+        if keep:
+            return
+        item = self.current()
+        if self.photo and self.spot and item and not item["inputs"]:
+            self.objects.pop(self.selected)          # nothing to show for it on the photo
+            self.selected, self.slot = -1, ""
+        self.spot = None
+        self._update()
+
+    def _escape(self):
+        if self.waiting:
+            self.cancel()
+        elif self.selected >= 0:
+            self.choose(-1)
+        else:
+            self.set_tool(SELECT)
 
     def assign(self, key: str):
-        """Give the waiting spot, or the selected control, this input."""
-        old = self.retarget if self.waiting else self.current
-        if self.waiting and not old:                 # a new control
-            spot = self.board.pending
-            if key not in self.shapes:
-                self.shapes[key] = self.shape_group.checkedButton().property("shape")
-                if key in AXIS_KEYS and self.shapes[key] == "button":
-                    self.shapes[key] = "rotary"
-            self.points()[key] = [round(spot[0], 4), round(spot[1], 4)]
-        elif old and old != key:                     # renumber an existing control
-            if key in self.shapes:
-                self._say(f"{key_label(key)} is already used by another control.", "warn")
-                return
-            for table in (self.shapes, self.names, self.panel_points, self.photo_points):
+        """Give the selected input this button or axis."""
+        item = self.current()
+        if not item or item["type"] not in panel.CONTROL_TYPES or not self.slot:
+            self._say("Select a button, knob or switch first.", "info")
+            return
+        if self.owner(key)[0] >= 0 and self.owner(key) != (self.selected, self.slot):
+            self._say(f"{key_label(key)} is already used by another control.", "warn")
+            return
+        self._remember()
+        if key in AXIS_KEYS and self.slot != "axis":
+            if item["type"] == "button" and not item["inputs"]:      # it is a knob after all
+                width, height = panel.DEFAULT_SIZE["knob"]
+                item.update(type="knob", w=round(width / panel.SIZE[0], 4),
+                            h=round(height / panel.SIZE[1], 4))
+                self.queue = []
+            if item["type"] == "knob":
+                self.slot = "axis"
+                self.queue = [s for s in self.queue if s == "press"]
+        old = item["inputs"].get(self.slot)
+        item["inputs"][self.slot] = key
+        if old and old != key:
+            for table in (self.names, self.photo_points):
                 if old in table:
                     table[key] = table.pop(old)
-        elif not old:
-            return
-        self.waiting, self.retarget, self.board.pending = False, "", None
-        self.current = key
+        if not self.names.get(key) and panel.input_name(item, self.slot):
+            self.names[key] = panel.input_name(item, self.slot)
+        if self.photo and self.spot and key not in self.photo_points:
+            dx, dy = panel.offset(item, self.slot)
+            self.photo_points[key] = [round(min(1.0, max(0.0, self.spot[0] + dx)), 4),
+                                      round(min(1.0, max(0.0, self.spot[1] + dy)), 4)]
         self.detector.reset()
-        self._changed()
+        self.dirty = True
+        if self.waiting:
+            self._next()
+        else:
+            self._update()
+            self._say(f"Got it: {key_label(key)}.", "ok")
         self.flash(key)
-        self.label.setFocus()
-        self.label.selectAll()
-        self._say(f"Got it: {key_label(key)}. Type its label if you like, then click the next "
-                  f"control.", "ok")
 
-    def select(self, key: str):
+    def change_type(self, kind: str):
+        item = self.current()
+        if not item or kind == item["type"]:
+            return
         self.cancel()
-        self.current = key
-        self._update()
-        if key not in self.points():
-            self._say("This control has no spot on this view: click where it is.", "info")
+        self._remember()
+        wired = list(item["inputs"].values())
+        item["type"] = kind
+        if kind in panel.CONTROL_TYPES:
+            width, height = panel.DEFAULT_SIZE[kind]
+            item.update(w=round(width / panel.SIZE[0], 4), h=round(height / panel.SIZE[1], 4))
+        slots = [s for s in panel.SLOTS.get(kind, ()) if s != "axis"]
+        item["inputs"] = dict(zip(slots, wired))
+        for key in wired[len(slots):]:                   # no room left for these
+            self.names.pop(key, None)
+            self.photo_points.pop(key, None)
+        self.slot = next(iter(item["inputs"]), next(iter(slots), ""))
+        self._changed()
 
-    def _move(self, key: str, x: float, y: float):
-        self.points()[key] = [round(x, 4), round(y, 4)]
+    def set_geometry(self, index: int, x: float, y: float, w: float, h: float):
+        self.objects[index].update({name: round(min(1.0, max(0.0, value)), 4)
+                                    for name, value in zip("xywh", (x, y, w, h))})
+        self.dirty = True
+        self._redraw()
+
+    def nudge(self, dx: int, dy: int):
+        item = self.current()
+        if item:
+            self._remember()
+            step = GRID if self.snap.isChecked() else 2
+            self.set_geometry(self.selected, item["x"] + dx * step / panel.SIZE[0],
+                              item["y"] + dy * step / panel.SIZE[1], item["w"], item["h"])
+
+    def _move_spot(self, key: str, x: float, y: float):
+        self.photo_points[key] = [round(x, 4), round(y, 4)]
         self.dirty = True
         self._redraw()
 
     def _relabel(self, text: str):
-        if self.current:
-            self.names[self.current] = text.strip()
+        item = self.current()
+        if not item:
+            return
+        if self.typing is not item:
+            self._remember()
+            self.typing = item
+        before = {slot: panel.input_name(item, slot) for slot in item["inputs"]}
+        item["text"] = text.strip()
+        for slot, key in item["inputs"].items():
+            # Names that came from the label follow it; names typed by hand stay.
+            if self.names.get(key, "") in ("", before[slot]):
+                self.names[key] = panel.input_name(item, slot)
+        self.dirty = True
+        self._fill_table()
+        self._redraw()
+
+    def _rename(self, cell: QTableWidgetItem):
+        if cell.column() != 3:
+            return
+        index, slot = self.table.item(cell.row(), 0).data(Qt.UserRole)
+        key = self.objects[index]["inputs"].get(slot)
+        if key and cell.text().strip() != self.names.get(key, ""):
+            self._remember()
+            self.names[key] = cell.text().strip()
             self.dirty = True
-            self._fill_table()
             self._redraw()
+
+    def clear_input(self):
+        self.cancel()
+        item = self.current()
+        if not item or not self.current_key():
+            return
+        self._remember()
+        key = item["inputs"].pop(self.slot)
+        self.names.pop(key, None)
+        self.photo_points.pop(key, None)
+        self._changed()
+
+    def duplicate_selected(self):
+        self.cancel()
+        item = self.current()
+        if not item:
+            return
+        self._remember()
+        twin = copy.deepcopy(item)
+        twin["inputs"] = {}
+        shift = item["w"] + 2 * GRID / panel.SIZE[0]
+        twin["x"] = round(item["x"] + shift if item["x"] + shift < 1 else item["x"] - shift, 4)
+        self.objects.append(twin)
+        self.selected = len(self.objects) - 1
+        self.slot = next(iter(panel.SLOTS.get(twin["type"], ())), "")
+        self._changed()
 
     def delete_selected(self):
         self.cancel()
-        if not self.current:
+        item = self.current()
+        if not item:
             return
-        for table in (self.shapes, self.names, self.panel_points, self.photo_points):
-            table.pop(self.current, None)
-        self.current = ""
+        self._remember()
+        for key in item["inputs"].values():
+            self.names.pop(key, None)
+            self.photo_points.pop(key, None)
+        self.objects.pop(self.selected)
+        self.selected, self.slot = -1, ""
         self._changed()
-
-    def _set_shape(self, key: str, shape: str):
-        self.shapes[key] = shape
-        self.dirty = True
-        self._redraw()
 
     def _choose_photo(self):
         pattern = " ".join(f"*{e}" for e in ALLOWED_UPLOADS)
@@ -520,15 +696,17 @@ class ButtonBoxTool(QMainWindow):
             QMessageBox.warning(self, TOOL_NAME, f"{path.name}: {exc}")
             return
         self.cancel()
-        self.photo, self.photo_points, self.current = path, {}, ""
+        self.photo, self.photo_points, self.selected, self.slot = path, {}, -1, ""
+        self.history = []
         self._changed()
-        if self.shapes:
-            self._say("Photo added. Select each control in the list and click it on the photo.",
+        if self.keys():
+            self._say("Photo added. Select each input in the list and click it on the photo.",
                       "info")
 
     def _clear_photo(self):
         self.cancel()
         self.photo, self.photo_points = None, {}
+        self.history = []
         self._changed()
 
     # -- display ---------------------------------------------------------------
@@ -545,34 +723,48 @@ class ButtonBoxTool(QMainWindow):
         self.banner.setText(text)
 
     def _fill_table(self):
+        self.table.blockSignals(True)
         self.table.setRowCount(0)
-        for row, key in enumerate(self.keys()):
-            self.table.insertRow(row)
-            first = QTableWidgetItem(key_label(key))
-            first.setData(Qt.UserRole, key)
-            self.table.setItem(row, 0, first)
-            missing = "" if key in self.points() else "   (not placed)"
-            self.table.setItem(row, 1, QTableWidgetItem(self.names.get(key, "") + missing))
-            shape = QComboBox()
-            for value in SHAPES:
-                shape.addItem(SHAPE_NAMES[value].split()[0], value)
-            shape.setCurrentIndex(SHAPES.index(self.shapes.get(key, "button")))
-            shape.activated.connect(
-                lambda _, c=shape, k=key: self._set_shape(k, c.currentData()))
-            self.table.setCellWidget(row, 2, shape)
-            if key == self.current:
-                self.table.selectRow(row)
+        counts: dict[str, int] = {}
+        for index, item in enumerate(self.objects):
+            kind = item["type"]
+            if kind not in panel.CONTROL_TYPES:
+                continue
+            counts[kind] = counts.get(kind, 0) + 1
+            title = item["text"] or f"{panel.TYPE_NAMES[kind]} {counts[kind]}"
+            for slot in panel.SLOTS[kind]:
+                key = item["inputs"].get(slot, "")
+                if not key and slot == "axis" and (index, slot) != (self.selected, self.slot):
+                    continue
+                row = self.table.rowCount()
+                self.table.insertRow(row)
+                missing = "  (not on photo)" if self.photo and key and \
+                    key not in self.photo_points else ""
+                texts = (title, panel.SLOT_NAMES[slot],
+                         (key_label(key) if key else "—") + missing, self.names.get(key, ""))
+                for column, text in enumerate(texts):
+                    cell = QTableWidgetItem(text)
+                    if column != 3 or not key:
+                        cell.setFlags(cell.flags() & ~Qt.ItemIsEditable)
+                    self.table.setItem(row, column, cell)
+                self.table.item(row, 0).setData(Qt.UserRole, (index, slot))
+                if (index, slot) == (self.selected, self.slot):
+                    self.table.selectRow(row)
+                    self.table.scrollToItem(self.table.item(row, 0))
+        self.table.blockSignals(False)
 
     def _redraw(self):
         if self.photo:
             self.board.background = QPixmap(str(self.photo))
         else:
-            panel = {k: [x, y, self.shapes.get(k, "button")]
-                     for k, (x, y) in self.panel_points.items()}
-            image, _ = schematics.custom_panel(panel, self.names)
+            image, _ = schematics.custom_panel(panel.spots(self.objects), self.names,
+                                               drawing=self.objects or [])
             self.board.background = pixmap(image)
+        self.board.drawing_enabled = self.photo is None
+        self.board.objects = self.objects
         self.board.points = dict(self.points())
-        self.board.current = self.current
+        self.board.selected = self.selected
+        self.board.current = self.current_key()
         self.board.update()
 
     def _update(self):
@@ -580,12 +772,28 @@ class ButtonBoxTool(QMainWindow):
             return
         self._fill_table()
         self._redraw()
-        self.label.setEnabled(bool(self.current))
-        if self.label.text().strip() != self.names.get(self.current, ""):
-            self.label.setText(self.names.get(self.current, ""))
-        if self.current:
-            self.manual.setCurrentIndex(max(0, self.manual.findData(self.current)))
+        item = self.current()
+        control = bool(item) and item["type"] in panel.CONTROL_TYPES
+        self.kind.clear()
+        if item:
+            for value in panel.CONTROL_TYPES if control else panel.SHAPE_TYPES:
+                self.kind.addItem(panel.TYPE_NAMES[value], value)
+            self.kind.setCurrentIndex(self.kind.findData(item["type"]))
+        self.kind.setEnabled(bool(item))
+        self.label.setEnabled(bool(item))
+        text = item["text"] if item else ""
+        if self.label.text().strip() != text:
+            self.label.setText(text)
+        for widget, enabled in ((self.press_button, control), (self.all_button, control),
+                                (self.skip_button, self.waiting), (self.manual, control),
+                                (self.clear_button, bool(self.current_key())),
+                                (self.copy_button, bool(item)), (self.delete_button, bool(item))):
+            widget.setEnabled(enabled)
+        if self.current_key():
+            self.manual.setCurrentIndex(max(0, self.manual.findData(self.current_key())))
         self.drawn_button.setEnabled(self.photo is not None)
+        for choice in self.tool_group.buttons():        # no drawing on top of a photo
+            choice.setEnabled(not self.photo or choice.property("tool") not in panel.SHAPE_TYPES)
         names = self.reader.names if self.reader else {}
         if self.reader and self.reader.error:
             text = self.reader.error
@@ -596,8 +804,10 @@ class ButtonBoxTool(QMainWindow):
         else:
             text = f"{len(names)} controller(s) listening. The first press picks your box."
         self.device_label.setText(text)
-        if not self.waiting and not self.current:
-            self._say("Click on the panel where a control sits, then press it on your box.", "info")
+        if not self.waiting and not item:
+            self._say("Click a control's place on your photo, then press it." if self.photo else
+                      "Pick a button, knob or switch, click where it sits, then press it. "
+                      "Drag to draw squares, rectangles and circles.", "info")
 
     # -- save and share ----------------------------------------------------------
     def _device(self) -> Device | None:
@@ -626,8 +836,8 @@ class ButtonBoxTool(QMainWindow):
             self._say("Give the box a name first (top of the window).", "warn")
             self.name.setFocus()
             return False
-        if not self.shapes:
-            self._say("Add at least one control first: click the panel, then press it.", "warn")
+        if not self.objects:
+            self._say("The panel is empty: place a button, knob or switch first.", "warn")
             return False
         if self._main_app_open():
             QMessageBox.warning(self, TOOL_NAME, "Close DCS-Bindings first, or open this tool "
@@ -635,11 +845,8 @@ class ButtonBoxTool(QMainWindow):
             return False
         item = Item(self.item_id, self.name.text().strip(),
                     match=list(self.item.match) if self.item else [],
-                    controls={k: v for k, v in self.names.items() if v and k in self.shapes},
-                    panel={k: [x, y, self.shapes[k]] for k, (x, y) in self.panel_points.items()
-                           if k in self.shapes})
-        if not item.panel:                       # photo-only boxes still keep types
-            item.panel = {k: [x, y, self.shapes[k]] for k, (x, y) in self.photo_points.items()}
+                    controls={k: v for k, v in self.names.items() if v},
+                    panel=panel.spots(self.objects), drawing=copy.deepcopy(self.objects))
         try:
             self.service.config.load()           # take over anything saved meanwhile
             self.service.save_box(item, self._device(), self.auto.isChecked(), self.photo,
@@ -647,9 +854,9 @@ class ButtonBoxTool(QMainWindow):
         except (OSError, ValueError) as exc:
             QMessageBox.warning(self, TOOL_NAME, f"Could not save: {exc}")
             return False
-        keep_device = self.device_id
+        keep_device, history = self.device_id, self.history
         self.load_box(item.id)
-        self.device_id = keep_device
+        self.device_id, self.history = keep_device, history
         self._update()
         self._say(f"Saved “{item.name}”. DCS-Bindings now knows this box.", "ok")
         return True

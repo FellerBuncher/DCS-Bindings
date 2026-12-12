@@ -10,6 +10,7 @@ import re
 import zipfile
 from pathlib import Path
 
+from . import panel as panel_drawing
 from .hardware import Item
 
 EXTENSION = ".dcsbox"
@@ -30,7 +31,7 @@ def device_name_from_match(patterns: list[str]) -> str:
 def write(path: Path, item: Item, photo: Path | None, points: dict) -> None:
     data = {"schema": SCHEMA, "type": "dcs-button-box", "name": item.name,
             "device_name": device_name_from_match(item.match),
-            "controls": item.controls, "panel": item.panel,
+            "controls": item.controls, "panel": item.panel, "drawing": item.drawing,
             "photo_points": points if photo else {}}
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("box.json", json.dumps(data, indent=2, ensure_ascii=False))
@@ -51,7 +52,7 @@ def _text(value, length: int = 80) -> str:
 
 
 def read(path: Path) -> dict:
-    """Validated content: name, device_name, controls, panel, photo_points, photo (bytes)."""
+    """Validated content: name, device_name, controls, panel, drawing, photo_points, photo."""
     try:
         with zipfile.ZipFile(path) as archive:
             data = json.loads(_entry(archive, "box.json", MAX_JSON).decode("utf-8"))
@@ -65,6 +66,7 @@ def read(path: Path) -> dict:
         controls = {k: _text(v) for k, v in dict(data.get("controls", {})).items()
                     if _KEY.fullmatch(k) and _text(v)}
         panel = {k: v for k, v in dict(data.get("panel", {})).items() if _KEY.fullmatch(k)}
+        drawing = panel_drawing.clean(data.get("drawing", []))
         points = {}
         for key, value in dict(data.get("photo_points", {})).items():
             if _KEY.fullmatch(key):
@@ -74,4 +76,5 @@ def read(path: Path) -> dict:
             zipfile.BadZipFile) as exc:
         raise ValueError(f"this is not a readable button box file ({exc})") from exc
     return {"name": name, "device_name": _text(data.get("device_name"), 120),
-            "controls": controls, "panel": panel, "photo_points": points, "photo": photo}
+            "controls": controls, "panel": panel, "drawing": drawing,
+            "photo_points": points, "photo": photo}

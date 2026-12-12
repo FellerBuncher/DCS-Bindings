@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- DCS-ButtonBox: draw the panel in the tool with squares, rectangles and circles, and place
+  buttons, knobs, 2-position and 3-position switches. Each control asks for its own inputs, with
+  move, resize, duplicate and undo. Boxes saved by 1.0.0 open unchanged.
+
 ## 1.0.0 - 2026-12-03
 
 First release.

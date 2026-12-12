@@ -37,6 +37,7 @@ QHeaderView::section {{ background: {raised}; color: {muted}; border: none;
 QPushButton {{ background: {raised}; border: 1px solid {border}; border-radius: 5px;
     padding: 6px 16px; }}
 QPushButton:hover {{ border-color: {accent}; }}
+QPushButton:checked {{ background: {select}; border: 1px solid {accent}; }}
 QPushButton:disabled {{ color: {muted}; border-color: {border}; }}
 QPushButton#primary {{ background: {accent}; color: {accent_text}; font-weight: 600; border: none; }}
 QPushButton#primary:disabled {{ background: {raised}; color: {muted}; }}

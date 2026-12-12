@@ -112,15 +112,22 @@ a base's own extra buttons are not carried between grips.
 A separate program, `dist\DCS-ButtonBox.exe` (or *New button box* on **Hardware Detection**, which
 opens it too).
 
-1. Click on the panel where a control sits.
-2. Press it on your box (flip the switch, turn the knob, push the hat). The button number is read
-   from the controller, numbered as DCS numbers it. The first press also picks the device.
-3. Type its label if you like, and click the next one. Press *Save button box*.
+1. Pick **Button**, **Knob**, **2-pos switch** or **3-pos switch** and click where it sits.
+2. The tool asks for each thing it can send (switch up, down, middle; knob left, right, push).
+   Do it on your box; *Skip* the ones that send nothing. A knob or slider that moves an axis is
+   recognised by itself. The first press also picks the device.
+3. Type its label (for example *Gear*; the inputs become *Gear Up*, *Gear Down*) and place the
+   next one. Press *Save button box*.
+
+Drag with **Square**, **Rectangle** or **Circle** to draw frames and outlines, with a caption if you
+like. **Select / move** drags and resizes; arrow keys nudge, Ctrl+D duplicates, *Delete* removes,
+Ctrl+Z undoes. Untick *Ask me to press…* to draw the whole panel first and wire it afterwards with
+*Press all*. The drawing is what appears on the kneeboard pages.
 
 While nothing is waiting, pressing a control on the box lights up its marker, so you can check your
-work. *Press again* reassigns a control; drag to move; *Delete* removes; *Use a photo* places the
-controls on a picture. **Export** and **Import** share a box as one `.dcsbox` file. The tool only
-reads controllers; it does not take them away from DCS.
+work. *Use a photo* lets you point at the controls on a picture instead of drawing them. **Export**
+and **Import** share a box as one `.dcsbox` file. The tool only reads controllers; it does not take
+them away from DCS.
 
 ## Limits worth knowing
 

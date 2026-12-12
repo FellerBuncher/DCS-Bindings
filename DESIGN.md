@@ -174,9 +174,11 @@ and restores without replacing newer files.
 - New aircraft naming: `data/modules.json`.
 - New diagram: add a builder to `schematics.BUILDERS`.
 - Home-made boxes: DCS-ButtonBox (`ui/box_tool.py`, entry `buttonbox.py`; `core/livepad.py` reads
-  DirectInput state and turns it into DCS keys) writes one hardware pack per box (`custom: true`, `panel` =
-  key -> x, y, shape). Custom definitions take priority over built-in matching;
-  `schematics.custom_panel` draws them.
+  DirectInput state and turns it into DCS keys) writes one hardware pack per box (`custom: true`).
+  `drawing` is the list of shapes and controls (`core/panel.py`: type, centre, size, text, and one
+  slot per input); `panel` (key -> x, y, shape) is derived from it and is what callouts use.
+  `ui/panel_board.py` is the drawing surface. Custom definitions take priority over built-in
+  matching; `schematics.custom_panel` draws them.
 
 ## 11. Future enhancements
 

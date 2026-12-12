@@ -375,7 +375,8 @@ class KneeboardService:
         while name.lower() in existing:
             name, number = f"{data['name']} ({number})", number + 1
         item = Item(self.hardware.new_custom_id(), name, kind="button_box", search=name,
-                    controls=data["controls"], panel=data["panel"])
+                    controls=data["controls"], panel=data["panel"],
+                    drawing=data["drawing"])
 
         note, device_name = "", data["device_name"]
         if device_name:
@@ -612,7 +613,8 @@ class KneeboardService:
         path = self.images.selected(profile.image_id)
         if path:
             return quality(path)
-        if schematics.build(profile.layout) or (profile.component and profile.component.panel):
+        if schematics.build(profile.layout) or (profile.component and (
+                profile.component.panel or profile.component.drawing)):
             return "schematic", "built-in diagram"
         return "missing", "no image - search online or upload one"
 
@@ -679,8 +681,9 @@ class KneeboardService:
                 row.actions.append(action)
         photo, points = self.callout_base(profile)
         panel = profile.component.panel if profile.component else {}
+        drawing = profile.component.drawing if profile.component else []
         return PageSet(
-            panel=panel, names=profile.controls, views=self.views(profile), aircraft=module.name, hardware=profile.hardware_name,
+            drawing=drawing, panel=panel, names=profile.controls, views=self.views(profile), aircraft=module.name, hardware=profile.hardware_name,
             grip=profile.grip.name if profile.grip else "",
             rows=list(rows.values()), image=photo, hotspots=points, layout=profile.layout,
             position=profile.position)

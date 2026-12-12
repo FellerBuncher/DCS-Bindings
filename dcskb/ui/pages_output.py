@@ -272,8 +272,9 @@ class ImagePage(Page):
             self.preview.show_pixmap(QPixmap(str(path)))
             return
         panel = profile.component.panel if profile.component else {}
-        drawn = (schematics.custom_panel(panel, profile.controls) if panel
-                 else schematics.build(profile.layout))
+        drawing = profile.component.drawing if profile.component else []
+        drawn = (schematics.custom_panel(panel, profile.controls, drawing=drawing)
+                 if panel or drawing else schematics.build(profile.layout))
         if drawn:
             image, spots = drawn
             draw = ImageDraw.Draw(image)

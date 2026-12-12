@@ -5,9 +5,13 @@ image plus ``{DCS key: (x, y)}`` normalised to 0..1.
 """
 from __future__ import annotations
 
+import math
+
 from PIL import Image, ImageDraw
 
-SIZE = (900, 1000)
+from . import panel as panel_drawing
+
+SIZE = panel_drawing.SIZE
 
 
 def _hat(spots: dict, cx: int, cy: int, keys: list[str], press: str = "", gap: int = 46) -> None:
@@ -90,30 +94,76 @@ def warthog_throttle(draw: ImageDraw.ImageDraw, line, fill) -> dict:
 
 
 def custom_panel(panel: dict, names: dict, line=(90, 100, 110), fill=(210, 214, 218),
-                 text=(20, 24, 28)) -> tuple[Image.Image, dict]:
-    """Draw a user-designed button box from its control positions."""
-    from .render import fit, font
+                 text=(20, 24, 28), drawing: list | None = None) -> tuple[Image.Image, dict]:
+    """Draw a user-designed button box: its drawing, or just its control positions."""
+    from .render import font
 
+    drawing = drawing or panel_drawing.from_panel(panel)
     image = Image.new("RGBA", SIZE, (255, 255, 255, 0))
     draw = ImageDraw.Draw(image)
     draw.rounded_rectangle((8, 8, SIZE[0] - 8, SIZE[1] - 8), 36, fill=fill, outline=line, width=5)
-    spots = {}
     face = font(24)
-    for key, (x, y, shape) in panel.items():
-        px, py = x * SIZE[0], y * SIZE[1]
-        spots[key] = (x, y)
-        if shape == "toggle":
-            draw.rounded_rectangle((px - 26, py - 44, px + 26, py + 44), 12, outline=line, width=4)
-        elif shape == "rotary":
-            draw.ellipse((px - 40, py - 40, px + 40, py + 40), outline=line, width=4)
-            for dx, dy in ((0, -1), (1, 0), (0, 1), (-1, 0)):
-                draw.line((px + dx * 40, py + dy * 40, px + dx * 52, py + dy * 52),
-                          fill=line, width=4)
-        else:
-            draw.ellipse((px - 34, py - 34, px + 34, py + 34), outline=line, width=4)
-        if names.get(key):
-            draw.text((px, py + 62), fit(names[key], face, 150), font=face, fill=text, anchor="mm")
+    shapes = [o for o in drawing if o["type"] in panel_drawing.SHAPE_TYPES]
+    for item in shapes:                                  # plain shapes lie underneath
+        _shape(draw, item, line, text, face)
+    for item in drawing:
+        if item["type"] in panel_drawing.CONTROL_TYPES:
+            _control(draw, item, names, line, fill, text, face)
+    spots = {k: (x, y) for k, (x, y, _) in panel_drawing.spots(drawing).items()}
+    spots.update({k: (x, y) for k, (x, y, _) in panel.items() if k not in spots})
     return image, spots
+
+
+def _shape(draw, item: dict, line, text, face) -> None:
+    from .render import fit
+
+    left, top, right, bottom = panel_drawing.box(item)
+    if item["type"] == "circle":
+        draw.ellipse((left, top, right, bottom), outline=line, width=4)
+    else:
+        draw.rounded_rectangle((left, top, right, bottom), 10, outline=line, width=4)
+    if item["text"]:                                     # a caption just inside the top edge
+        draw.text(((left + right) / 2, top + 22), fit(item["text"], face, right - left - 16),
+                  font=face, fill=text, anchor="mm")
+
+
+def _control(draw, item: dict, names: dict, line, fill, text, face) -> None:
+    from .render import fit
+
+    left, top, right, bottom = panel_drawing.box(item)
+    cx, cy = (left + right) / 2, (top + bottom) / 2
+    w, h = right - left, bottom - top
+    kind = item["type"]
+    if kind == "button":
+        draw.ellipse((left, top, right, bottom), fill=fill, outline=line, width=5)
+        draw.ellipse((left + w * .18, top + h * .18, right - w * .18, bottom - h * .18),
+                     outline=line, width=3)
+    elif kind == "knob":
+        r = min(w, h) * .36
+        draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=fill, outline=line, width=5)
+        draw.line((cx, cy - r * .2, cx, cy - r), fill=line, width=7)        # pointer
+        for degrees in range(-225, 46, 45):                                  # scale
+            angle = math.radians(degrees)
+            dx, dy = math.cos(angle), math.sin(angle)
+            draw.line((cx + dx * r * 1.14, cy + dy * r * 1.14,
+                       cx + dx * r * 1.36, cy + dy * r * 1.36), fill=line, width=4)
+    else:                                                # a lever in a slotted plate
+        draw.rounded_rectangle((left, top, right, bottom), min(w, h) * .3, outline=line, width=4)
+        slot = w * .11
+        draw.rounded_rectangle((cx - slot, top + h * .14, cx + slot, bottom - h * .14), slot,
+                               outline=line, width=3)
+        lever = cy - h * .2 if kind == "switch2" else cy
+        r = min(w * .3, h * .16)
+        draw.line((cx, cy, cx, lever), fill=line, width=int(slot))
+        draw.ellipse((cx - r, lever - r, cx + r, lever + r), fill=line)
+        marks = (-.37, .37) if kind == "switch2" else (-.37, 0, .37)
+        for mark in marks:
+            y = cy + h * mark
+            draw.line((left - 10, y, left - 2, y), fill=line, width=4)
+    caption = item["text"] or " / ".join(names[k] for k in item["inputs"].values() if names.get(k))
+    if caption:
+        draw.text((cx, bottom + 22), fit(caption, face, max(150, w + 40)), font=face, fill=text,
+                  anchor="mm")
 
 
 BUILDERS = {"mfd": mfd, "warthog_stick": warthog_stick, "warthog_throttle": warthog_throttle}
