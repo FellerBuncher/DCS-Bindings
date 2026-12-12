@@ -150,7 +150,9 @@ Ctrl+Z undoes. Untick *Ask me to press…* to draw the whole panel first and wir
 
 While nothing is waiting, pressing a control on the box lights up its marker, so you can check your
 work. *Use a photo* lets you point at the controls on a picture instead of drawing them. **Export**
-and **Import** share a box as one `.dcsbox` file. The tool only reads controllers; it does not take
+and **Import** share a box as one `.dcsbox` file. Whoever imports it can edit
+everything, or press **Remap all controls** to keep the drawing and names and press each control on
+their own box. The tool only reads controllers; it does not take
 them away from DCS.
 
 ## Limits worth knowing

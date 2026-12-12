@@ -55,7 +55,8 @@ class ButtonBoxTool(QMainWindow):
         self.reader: ControllerReader | None = None
         self.detector = PressDetector()
         self.waiting = False
-        self.queue: list[str] = []               # inputs still to ask for on this control
+        self.queue: list[tuple[int, str]] = []   # (object, input) still to ask for
+        self.done: set[tuple[int, str]] = set()  # asked in this round: not to be taken away
         # settings for what is drawn next
         self.defaults = {"corner": panel.DEFAULT_CORNER, "positions": panel.DEFAULT_POSITIONS,
                          "horizontal": False}
@@ -96,6 +97,10 @@ class ButtonBoxTool(QMainWindow):
         self.name.setPlaceholderText("e.g. My startup panel")
         self.name.textEdited.connect(lambda _: self._changed())
         top.addWidget(self.name, 1)
+        remap = button("Remap all controls", self.remap_all)
+        remap.setToolTip("Keep the drawing and names, and press every control again on your own "
+                         "box")
+        top.addWidget(remap)
         top.addWidget(button("Import…", self._import))
         top.addWidget(button("Export…", self._export))
 
@@ -406,8 +411,7 @@ class ButtonBoxTool(QMainWindow):
 
     def input_seen(self, device_id: str, key: str):
         if self.waiting:
-            index, slot = self.owner(key)
-            if index >= 0 and (index, slot) != (self.selected, self.slot):
+            if self._taken(key):
                 self.flash(key)
                 self._say(f"{key_label(key)} is already on the panel"
                           f"{f' as “{self.names[key]}”' if self.names.get(key) else ''}. "
@@ -586,15 +590,21 @@ class ButtonBoxTool(QMainWindow):
         if self.photo and self.current_key() and self.current_key() not in self.photo_points:
             self._say("This input has no spot on the photo yet: click where it is.", "info")
 
+    def _order(self, index: int, wired_only: bool = False) -> list[tuple[int, str]]:
+        """The inputs of one control in the order to ask for them."""
+        item = self.objects[index]
+        slots = [s for s in panel.slots(item) if not wired_only or s in item["inputs"]]
+        if item["type"] == "dial" and slots[:1] == ["p1"]:
+            slots = slots[1:] + slots[:1]   # it rests on 1 at the start, so ask for that last
+        return [(index, slot) for slot in slots]
+
     def wire_selected(self):
         item = self.current()
         if not item or item["type"] not in panel.CONTROL_TYPES:
             self._say("Select a control first.", "info")
             return
         self.cancel(keep=True)
-        self.queue = list(panel.slots(item))
-        if item["type"] == "dial":       # it rests on 1 at the start, so ask for that one last
-            self.queue = self.queue[1:] + self.queue[:1]
+        self.queue, self.done = self._order(self.selected), set()
         self._next()
 
     def press_again(self):
@@ -602,20 +612,45 @@ class ButtonBoxTool(QMainWindow):
             self._say("Select a control first.", "info")
             return
         self.cancel(keep=True)
-        self.queue = [self.slot]
+        self.queue, self.done = [(self.selected, self.slot)], set()
         self._next()
+
+    def remap_all(self):
+        """Ask for every input again, e.g. for a box somebody else drew."""
+        self.cancel()
+        controls = [i for i, o in enumerate(self.objects) if o["type"] in panel.CONTROL_TYPES]
+        if not controls:
+            self._say("There are no controls on the panel yet.", "info")
+            return
+        # A box that came with wiring is asked for what is wired; an empty one for everything.
+        wired = any(self.objects[i]["inputs"] for i in controls)
+        self.queue = [pair for i in controls for pair in self._order(i, wired_only=wired)]
+        self.done = set()
+        self._forget_device()                    # the first press tells which box is yours
+        self._next()
+
+    def _taken(self, key: str) -> bool:
+        """Is this input in use in a way the selected input may not take it over?
+
+        An input that already has something may swap with another one, unless that one was
+        pressed in this same round.
+        """
+        owner, here = self.owner(key), (self.selected, self.slot)
+        if owner[0] < 0 or owner == here:
+            return False
+        return owner in self.done or not self.current_key()
 
     def skip(self):
         if self.waiting:
             self._next()
 
     def _next(self):
-        """Ask for the next input of the selected control, or finish."""
+        """Ask for the next input in the queue, or finish."""
         if not self.queue:
             self._finish()
             return
+        self.selected, self.slot = self.queue.pop(0)
         item = self.current()
-        self.slot = self.queue.pop(0)
         self.waiting = True
         if self.photo:
             self.board.pending = self.spot or self.photo_points.get(
@@ -635,12 +670,13 @@ class ButtonBoxTool(QMainWindow):
             verb = "push the knob in"
         elif item["type"] == "slider":
             verb = "move the slider"
-        elif self.slot == "p2" and len(self.queue) == item["positions"] - 1:
+        elif self.slot == "p2" and (self.selected, "p1") in self.queue:
             verb = "start with the dial on position 1, then turn it to position 2"
         more = f"  {len(self.queue)} more after this." if self.queue else ""
         who = "" if self.device_id else " (this also tells which device your box is)"
-        self._say(f"{panel.TYPE_NAMES[item['type']]}: {verb}{who} …   "
-                  f"Skip if it sends nothing, Esc stops.{more}", "wait")
+        kind = panel.TYPE_NAMES[item["type"]]
+        name = f"{item['text']} ({kind})" if item["text"] else kind
+        self._say(f"{name}: {verb}{who} …   Skip if it sends nothing, Esc stops.{more}", "wait")
 
     def _finish(self):
         item = self.current()
@@ -684,7 +720,7 @@ class ButtonBoxTool(QMainWindow):
         if not item or item["type"] not in panel.CONTROL_TYPES or not self.slot:
             self._say("Select a control first.", "info")
             return
-        if self.owner(key)[0] >= 0 and self.owner(key) != (self.selected, self.slot):
+        if self._taken(key):
             self._say(f"{key_label(key)} is already used by another control.", "warn")
             return
         analog = key in AXIS_KEYS
@@ -695,19 +731,31 @@ class ButtonBoxTool(QMainWindow):
         self._remember()
         # What it sends tells what it is, as long as nothing is wired to it yet.
         if not item["inputs"] and analog and item["type"] in ("button", "knob"):
-            self.queue = ["press"] if item["type"] == "knob" and self.waiting else []
+            self.queue = [q for q in self.queue if q[0] != self.selected or q[1] == "press"]
             self._become(item, "pot")
             self.slot = "axis"
         elif not item["inputs"] and not analog and item["type"] == "pot" and self.slot == "axis":
-            self.queue = ["right", "press"] if self.waiting else []
+            if self.waiting:
+                others = [q for q in self.queue if q[0] != self.selected]
+                self.queue = [(self.selected, "right"), (self.selected, "press"), *others]
             self._become(item, "knob")
             self.slot = "left"
-        old = item["inputs"].get(self.slot)
-        item["inputs"][self.slot] = key
-        if old and old != key:
+        old, other = item["inputs"].get(self.slot), self.owner(key)
+        swapped = other[0] >= 0 and other != (self.selected, self.slot)
+        if swapped:                              # names and photo spots stay with their control
+            self.objects[other[0]]["inputs"][other[1]] = old
+            for table in (self.names, self.photo_points):
+                mine, theirs = table.pop(old, None), table.pop(key, None)
+                if mine is not None:
+                    table[key] = mine
+                if theirs is not None:
+                    table[old] = theirs
+        elif old and old != key:
             for table in (self.names, self.photo_points):
                 if old in table:
                     table[key] = table.pop(old)
+        item["inputs"][self.slot] = key
+        self.done.add((self.selected, self.slot))
         if not self.names.get(key) and panel.input_name(item, self.slot):
             self.names[key] = panel.input_name(item, self.slot)
         if self.photo and self.spot and key not in self.photo_points:
@@ -1029,6 +1077,8 @@ class ButtonBoxTool(QMainWindow):
             QMessageBox.warning(self, TOOL_NAME, f"Import failed: {exc}")
             return
         self.load_box(item.id)
+        self._say(f"Imported “{item.name}”. Edit whatever you like, or press 'Remap all controls' "
+                  f"to wire it to your own box. Save when done.", "ok")
         if note:
             QMessageBox.information(self, TOOL_NAME, note)
 

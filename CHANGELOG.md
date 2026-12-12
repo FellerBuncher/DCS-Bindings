@@ -10,6 +10,7 @@
 - Only changed pages are generated again, with a list of what changed; bindings edited in DCS are
   noticed.
 - Saved setups, including an automatic one of the last generation.
+- DCS-ButtonBox: **Remap all controls** wires an imported box to your own hardware.
 - Combine controllers on shared kneeboard pages, with a preview, and leave bindings off or reword
   them.
 
