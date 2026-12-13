@@ -161,7 +161,7 @@ appear on the kneeboard pages too.
 **Box sizes…** draws the box from its width, length and height in mm, with sharp or rounded
 edges. The top and bottom always have the front's width and the sides its length; drag the grip on
 a side's outer edge to change its height, on all four at once while **Same height on all sides** is
-ticked.
+ticked. Untick a side under **Sides** to leave it out, for instance the one the box is mounted on.
 
 **Export**
 and **Import** share a box as one `.dcsbox` file. Whoever imports it can edit

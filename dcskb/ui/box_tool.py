@@ -194,7 +194,7 @@ class ButtonBoxTool(QMainWindow):
         faces_row.addSpacing(14)
         self.faces = QCheckBox("Top, bottom and sides")
         self.faces.setToolTip("Show the box unfolded, to place what is not on the front")
-        self.faces.toggled.connect(lambda _: self._redraw())
+        self.faces.toggled.connect(lambda _: self._update())
         faces_row.addWidget(self.faces)
         faces_row.addSpacing(14)
         self.lock = QCheckBox("Same height on all sides")
@@ -203,6 +203,16 @@ class ButtonBoxTool(QMainWindow):
         self.lock.setChecked(True)
         self.lock.toggled.connect(self._lock_changed)
         faces_row.addWidget(self.lock)
+        faces_row.addSpacing(22)
+        faces_row.addWidget(QLabel("Sides:"))
+        self.side_checks: dict[str, QCheckBox] = {}
+        for side in panel.SIDES:
+            check = QCheckBox(side.title())
+            check.setChecked(True)
+            check.setToolTip(f"Untick to leave the {side} out, e.g. where the box is mounted")
+            check.toggled.connect(lambda on, s=side: self.show_side(s, on))
+            faces_row.addWidget(check)
+            self.side_checks[side] = check
         faces_row.addStretch()
         self.axes = QCheckBox("Detect knobs and sliders that move an axis")
         self.axes.setChecked(True)
@@ -728,10 +738,25 @@ class ButtonBoxTool(QMainWindow):
     def _show_box_state(self, faces: bool):
         """Make the two checkboxes match the box, without acting on it."""
         same = len(set(self.box["depth"].values())) == 1
-        for check, on in ((self.faces, faces), (self.lock, same)):
+        for check, on in ((self.faces, faces), (self.lock, same),
+                          *((c, s not in self.box["hidden"]) for s, c in self.side_checks.items())):
             check.blockSignals(True)
             check.setChecked(on)
             check.blockSignals(False)
+
+    def show_side(self, side: str, on: bool):
+        if on == (side not in self.box["hidden"]):
+            return
+        if not on and side in panel.sides(self.objects, self.box):
+            self._show_box_state(self.faces.isChecked())
+            self._say(f"There is something on the {side} side: move or delete it first.", "warn")
+            return
+        hidden = set(self.box["hidden"]) ^ {side}
+        self.cancel()
+        self.board.cancel_draft()
+        self._remember()
+        self.box = {**self.box, "hidden": [s for s in panel.SIDES if s in hidden]}
+        self._changed()
 
     def set_box(self, new: dict):
         """Change the sizes of the box; what is on it moves along."""
@@ -747,7 +772,7 @@ class ButtonBoxTool(QMainWindow):
         if self.photo:
             self._say("Sizes are for the drawn box; press 'Use drawn panel' first.", "info")
             return
-        dialog = BoxSizeDialog(self, self.box)
+        dialog = BoxSizeDialog(self, self.box, panel.sides(self.objects, self.box))
         if dialog.exec():
             self.set_box(dialog.box())
 
@@ -1222,7 +1247,8 @@ class ButtonBoxTool(QMainWindow):
             self.board.background = pixmap(image)
             self.board.sheet = panel.sheet(shown, self.box)
             self.board.front = (self.box["width"], self.box["height"])
-            self.board.depths = {s: self.box["depth"][s] for s in panel.SIDES if s in shown}
+            self.board.depths = {s: self.box["depth"][s] for s in panel.SIDES
+                                 if s in shown and s not in self.box["hidden"]}
         self.board.drawing_enabled = self.photo is None
         self.board.objects = self.objects
         self.board.points = dict(self.points())
@@ -1272,6 +1298,8 @@ class ButtonBoxTool(QMainWindow):
         self.drawn_button.setEnabled(self.photo is not None)
         self.faces.setEnabled(self.photo is None)
         self.lock.setEnabled(self.photo is None)
+        for check in self.side_checks.values():
+            check.setEnabled(self.photo is None and self.faces.isChecked())
         for choice in self.tool_group.buttons():        # no drawing on top of a photo
             choice.setEnabled(not self.photo or choice.property("tool") not in panel.SHAPE_TYPES)
         names = self.reader.names if self.reader else {}

@@ -107,6 +107,7 @@ def custom_panel(panel: dict, names: dict, line=(90, 100, 110), fill=(210, 214, 
     box = box or panel_drawing.box_of(drawing)
     drawing = panel_drawing.objects_of(drawing)
     sides = panel_drawing.sides(drawing, box) if sides is None else set(sides)
+    sides = sides - set(box["hidden"])
     area = panel_drawing.sheet(sides, box)
     left, top = -area[0], -area[1]
     image = Image.new("RGBA", area[2:], (255, 255, 255, 0))

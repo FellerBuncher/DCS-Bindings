@@ -1260,3 +1260,19 @@ def test_box_sizes():
     marked = [{**front, "full": True}]                          # from an unreleased build
     assert panel.box_of(panel.clean(marked))["depth"] == {"top": 1000, "bottom": 1000,
                                                           "left": 900, "right": 900}
+
+
+def test_sides_can_be_left_out():
+    box = {**panel.default_box(), "hidden": ["left", "bottom"]}
+    assert panel.sheet(panel.SIDES, box) == (0, -220, 1120, 1220)
+    front = panel.make("button", 0.5, 0.5)
+    stored = panel.with_box(box, [front])
+    assert panel.box_of(panel.clean(stored))["hidden"] == ["bottom", "left"]     # in fixed order
+    image, _ = schematics.custom_panel({}, {}, drawing=stored, sides=panel.SIDES)
+    assert image.size == (1120, 1220)
+    # a file that hides a side with something on it keeps the side
+    on_left = panel.make("button", -0.1, 0.5)
+    cleaned = panel.clean(panel.with_box(box, [on_left]))
+    assert panel.box_of(cleaned)["hidden"] == ["bottom"]
+    mm = dict.fromkeys(("width", "length", *panel.SIDES), 100)
+    assert panel.box_from_mm(mm, 0, ["right"])["hidden"] == ["right"]

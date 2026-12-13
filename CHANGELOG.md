@@ -3,7 +3,7 @@
 ## Unreleased
 
 - DCS-ButtonBox: **Box sizes…** draws a box from width, length and height, with a choice of
-  edges. Drag a side's edge to change its height, locked to the same on all sides if wanted.
+  edges. Single sides can be left out. Drag a side's edge to change its height, locked to the same on all sides if wanted.
   Version 1.2.0 shows such a box with the standard sizes.
 
 ## 1.2.0 - 2026-12-13

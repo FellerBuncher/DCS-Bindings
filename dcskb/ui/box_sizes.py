@@ -12,7 +12,7 @@ PREVIEW = 360
 
 
 class BoxSizeDialog(QDialog):
-    def __init__(self, parent, box: dict):
+    def __init__(self, parent, box: dict, occupied: set = frozenset()):
         super().__init__(parent)
         self.setWindowTitle("Box sizes")
         layout = QVBoxLayout(self)
@@ -47,6 +47,19 @@ class BoxSizeDialog(QDialog):
         self._rows = {side: field(f"{side.title()} height", mm[side], 4 + n)
                       for n, side in enumerate(panel.SIDES)}
         self.heights = {side: spin for side, (_, spin) in self._rows.items()}
+        form.addWidget(QLabel("Sides"), 9, 0, Qt.AlignTop)
+        boxes = QGridLayout()
+        form.addLayout(boxes, 9, 1)
+        self.shown: dict[str, QCheckBox] = {}
+        for number, side in enumerate(panel.SIDES):
+            check = QCheckBox(side.title())
+            check.setChecked(side not in box["hidden"])
+            if side in occupied:                     # something is on it
+                check.setEnabled(False)
+                check.setToolTip("Move or delete what is on this side to leave it out")
+            check.toggled.connect(lambda _: self._preview())
+            boxes.addWidget(check, number // 2, number % 2)
+            self.shown[side] = check
         form.addWidget(QLabel("Edges"), 8, 0)
         self.corners = QComboBox()
         for number, name in enumerate(panel.CORNER_NAMES):
@@ -54,7 +67,7 @@ class BoxSizeDialog(QDialog):
         self.corners.setCurrentIndex(2 if box["corner"] is None else box["corner"])
         self.corners.currentIndexChanged.connect(lambda _: self._preview())
         form.addWidget(self.corners, 8, 1)
-        form.setRowStretch(9, 1)
+        form.setRowStretch(10, 1)
 
         self.preview = QLabel()
         self.preview.setFixedSize(PREVIEW, PREVIEW)
@@ -84,7 +97,8 @@ class BoxSizeDialog(QDialog):
         heights = {side: self.height_.value() if self.same.isChecked() else spin.value()
                    for side, spin in self.heights.items()}
         return panel.box_from_mm({"width": self.width_.value(), "length": self.length.value(),
-                                  **heights}, self.corners.currentData())
+                                  **heights}, self.corners.currentData(),
+                                 [s for s, check in self.shown.items() if not check.isChecked()])
 
     def _preview(self):
         if not hasattr(self, "preview"):

@@ -98,7 +98,7 @@ def _spot(x, y) -> list[float]:
 def default_box() -> dict:
     """Front and depths in drawing pixels; ``mm`` is what the player typed in, if anything."""
     return {"width": SIZE[0], "height": SIZE[1], "depth": dict.fromkeys(SIDES, DEPTH),
-            "corner": None, "mm": None}
+            "corner": None, "mm": None, "hidden": []}
 
 
 def deepest(side: str) -> int:
@@ -123,6 +123,8 @@ def _read_box(entry: dict) -> dict:
             isinstance(mm.get(n), (int, float)) and 0 < mm[n] <= 5000
             for n in ("width", "length", *SIDES)):
         box["mm"] = {n: mm[n] for n in ("width", "length", *SIDES)}
+    hidden = entry.get("hidden")
+    box["hidden"] = [s for s in SIDES if isinstance(hidden, list) and s in hidden]
     return box
 
 
@@ -141,10 +143,11 @@ def with_box(box: dict, objects: list[dict]) -> list[dict]:
     """The drawing as it is stored."""
     if box == default_box():
         return objects
-    return [{"type": "box", "inputs": {}, **box, "depth": dict(box["depth"])}, *objects]
+    return [{"type": "box", "inputs": {}, **box, "depth": dict(box["depth"]),
+             "hidden": list(box["hidden"])}, *objects]
 
 
-def box_from_mm(mm: dict, corner: int | None) -> dict:
+def box_from_mm(mm: dict, corner: int | None, hidden=()) -> dict:
     """A box from real measurements: ``width``, ``length`` and the height of each side."""
     scale = min(SIZE[0] / mm["width"], SIZE[1] / mm["length"],
                 SIZE[0] / max(mm["left"], mm["right"]), SIZE[1] / max(mm["top"], mm["bottom"]))
@@ -155,7 +158,7 @@ def box_from_mm(mm: dict, corner: int | None) -> dict:
     return {"width": pixels(mm["width"], MIN_FRONT, SIZE[0]),
             "height": pixels(mm["length"], MIN_FRONT, SIZE[1]),
             "depth": {side: pixels(mm[side], MIN_DEPTH, deepest(side)) for side in SIDES},
-            "corner": corner, "mm": dict(mm)}
+            "corner": corner, "mm": dict(mm), "hidden": [s for s in SIDES if s in hidden]}
 
 
 def mm_of(box: dict) -> dict:
@@ -237,7 +240,8 @@ def sides(drawing: list[dict], box: dict | None = None) -> set[str]:
 def sheet(shown, box: dict | None = None) -> tuple[int, int, int, int]:
     """(left, top, width, height) of the front with these sides, in front drawing pixels."""
     box = box or default_box()
-    depth = {side: box["depth"][side] if side in shown else 0 for side in SIDES}
+    depth = {side: box["depth"][side] if side in shown and side not in box["hidden"] else 0
+             for side in SIDES}
     return (-depth["left"], -depth["top"], box["width"] + depth["left"] + depth["right"],
             box["height"] + depth["top"] + depth["bottom"])
 
@@ -483,6 +487,8 @@ def clean(drawing) -> list[dict]:
         except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
             continue
         result.append(item)
+    used_sides = sides(result, box)              # a side with something on it cannot be left out
+    box["hidden"] = [s for s in box["hidden"] if s not in used_sides]
     return with_box(box, result)
 
 
