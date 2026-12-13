@@ -25,6 +25,8 @@ SIDES = ("top", "bottom", "left", "right")
 PATH_TYPES = ("poly", "line")              # drawn point by point
 SHAPE_TYPES = ("square", "rect", "circle") + PATH_TYPES
 CONTROL_TYPES = ("button", "knob", "pot", "dial", "slider", "switch2", "switch3")
+SWITCHES = ("switch2", "switch3")
+TURNABLE = ("slider", *SWITCHES)            # can be mounted upright or sideways
 TYPES = SHAPE_TYPES + CONTROL_TYPES
 TYPE_NAMES = {"square": "Square", "rect": "Rectangle", "circle": "Circle",
               "poly": "Free shape", "line": "Line", "button": "Button",
@@ -460,6 +462,22 @@ def horizontal(item: dict) -> bool:
     return item["w"] * SIZE[0] > item["h"] * SIZE[1]
 
 
+def sideways(item: dict) -> bool:
+    """A switch mounted on its side: its "up" is to the left, its "down" to the right."""
+    return item["type"] in SWITCHES and horizontal(item)
+
+
+def turn(item: dict) -> None:
+    """Rotate a slider or switch a quarter turn."""
+    width, height = item["w"] * SIZE[0], item["h"] * SIZE[1]
+    item.update(w=round(min(1.0, height / SIZE[0]), 4), h=round(min(1.0, width / SIZE[1]), 4))
+
+
+def slot_name(item: dict, slot: str) -> str:
+    turned = {"up": "Left", "down": "Right"} if sideways(item) else {}
+    return turned.get(slot, SLOT_NAMES[slot])
+
+
 def clean(drawing) -> list[dict]:
     """Keep only well-formed objects: the list may come from a hand-edited or shared file."""
     result, used = [], set()
@@ -523,6 +541,8 @@ def offset(item: dict, slot: str) -> tuple[float, float]:
         dx, dy = reach * math.cos(angle), reach * math.sin(angle)
     else:
         dx, dy = _OFFSETS[item["type"]][slot]
+        if sideways(item):
+            dx, dy = dy, dx
     return dx * item["w"], dy * item["h"]
 
 
@@ -550,8 +570,10 @@ def input_name(item: dict, slot: str) -> str:
     """The name an input gets from the object's text, or "" if it has none."""
     if not item["text"]:
         return ""
-    return item["text"] if item["type"] == "button" else \
-        f"{item['text']} {SLOT_WORDS[slot]}".strip()
+    if item["type"] == "button":
+        return item["text"]
+    word = slot_name(item, slot) if sideways(item) and slot in ("up", "down") else SLOT_WORDS[slot]
+    return f"{item['text']} {word}".strip()
 
 
 def box(item: dict) -> tuple[float, float, float, float]:

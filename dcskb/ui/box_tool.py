@@ -62,7 +62,8 @@ class ButtonBoxTool(QMainWindow):
         self.done: set[tuple[int, str]] = set()  # asked in this round: not to be taken away
         # settings for what is drawn next
         self.defaults = {"corner": panel.DEFAULT_CORNER, "path_corner": 0,
-                         "positions": panel.DEFAULT_POSITIONS, "horizontal": False}
+                         "positions": panel.DEFAULT_POSITIONS}
+        self.turned: set[str] = set()              # types that are drawn sideways
         self.colours: dict[tuple[str, str], str] = {}      # (setting, type) -> colour
         self._flash_until = 0.0
         self.setWindowTitle(f"{TOOL_NAME} {__version__}")
@@ -133,7 +134,7 @@ class ButtonBoxTool(QMainWindow):
         self.settings: dict[str, tuple] = {}     # name -> (label, widget)
         for name, title, choices in (
                 ("positions", "Positions", None),
-                ("horizontal", "Direction", [(False, "Vertical"), (True, "Horizontal")]),
+                ("horizontal", "Rotate", [(False, "Upright"), (True, "Sideways")]),
                 ("corner", "Corners", list(enumerate(panel.CORNER_NAMES))),
                 ("colour", "Colour", [("", "Standard"), *((v, n) for n, v in panel.COLOURS)]),
                 ("fill", "Fill", [("", "None"), *((v, n) for n, v in panel.COLOURS)])):
@@ -321,6 +322,8 @@ class ButtonBoxTool(QMainWindow):
 
         QShortcut(QKeySequence(Qt.Key_Escape), self, self._escape)
         QShortcut(QKeySequence(Qt.Key_Delete), self.board, self._delete_key,
+                  context=Qt.WidgetShortcut)
+        QShortcut(QKeySequence(Qt.Key_R), self.board, self.rotate_selected,
                   context=Qt.WidgetShortcut)
         QShortcut(QKeySequence.Undo, self, self.undo)
         QShortcut(QKeySequence("Ctrl+D"), self, self.duplicate_selected)
@@ -544,6 +547,9 @@ class ButtonBoxTool(QMainWindow):
         applies = bool(item) and name in self._options_for(item["type"])
         if name in ("colour", "fill"):
             self.colours[name, item["type"] if applies else self.board.tool] = value
+        elif name == "horizontal":
+            (self.turned.add if value else self.turned.discard)(
+                item["type"] if applies else self.board.tool)
         else:
             kind = item["type"] if applies else self.board.tool
             self.defaults["path_corner" if name == "corner" and kind in panel.PATH_TYPES
@@ -556,9 +562,12 @@ class ButtonBoxTool(QMainWindow):
         if name == "horizontal":
             if panel.horizontal(item) != value:
                 self._remember()
-                width, height = item["w"] * panel.SIZE[0], item["h"] * panel.SIZE[1]
-                item.update(w=round(min(1.0, height / panel.SIZE[0]), 4),
-                            h=round(min(1.0, width / panel.SIZE[1]), 4))
+                before = {slot: panel.input_name(item, slot) for slot in item["inputs"]}
+                panel.turn(item)
+                for slot, key in item["inputs"].items():
+                    # "Gear Up" becomes "Gear Left"; names typed by hand stay.
+                    if before[slot] and self.names.get(key) == before[slot]:
+                        self.names[key] = panel.input_name(item, slot)
         elif name in ("colour", "fill"):
             if item.get(name, "") != value:
                 self._remember()
@@ -581,8 +590,14 @@ class ButtonBoxTool(QMainWindow):
     def _options_for(kind: str) -> tuple[str, ...]:
         own = {"square": ("corner", "fill"), "rect": ("corner", "fill"), "circle": ("fill",),
                "poly": ("corner", "fill"), "line": ("corner",),
-               "dial": ("positions",), "slider": ("horizontal",)}.get(kind, ())
+               "dial": ("positions",), **{k: ("horizontal",) for k in panel.TURNABLE}}.get(kind, ())
         return (*own, "colour") if kind in panel.TYPES else own
+
+    def rotate_selected(self):
+        item = self.current()
+        if item and item["type"] in panel.TURNABLE:
+            self.set_option("horizontal", not panel.horizontal(item))
+            self._show_options()
 
     def _show_options(self):
         """Offer the settings of the selected object, else of the tool in hand."""
@@ -600,8 +615,10 @@ class ButtonBoxTool(QMainWindow):
                 if widget.findData(value) < 0:            # a colour of the player's own
                     widget.insertItem(widget.count() - 1, value, value)
                     widget.setItemData(widget.count() - 2, QColor(value), Qt.DecorationRole)
+            elif name == "horizontal":
+                value = panel.horizontal(item) if item else kind in self.turned
             elif item:
-                value = panel.horizontal(item) if name == "horizontal" else item[name]
+                value = item[name]
             else:
                 value = self.defaults["path_corner" if name == "corner"
                                       and kind in panel.PATH_TYPES else name]
@@ -613,7 +630,7 @@ class ButtonBoxTool(QMainWindow):
             widget.blockSignals(False)
 
     def _new_object(self, kind: str, x: float, y: float, w=None, h=None) -> dict:
-        if kind == "slider" and self.defaults["horizontal"] and w is None:
+        if kind in self.turned and w is None:
             width, height = panel.DEFAULT_SIZE[kind]
             w, h = height / panel.SIZE[0], width / panel.SIZE[1]
         return panel.make(kind, x, y, w, h, corner=self.defaults["corner"],
@@ -927,6 +944,8 @@ class ButtonBoxTool(QMainWindow):
             self.detector.feed(time.monotonic(), states)
         self._update()
         verb = ASK[self.slot]
+        if panel.sideways(self.current()):
+            verb = {"up": "flip it LEFT", "down": "flip it RIGHT"}.get(self.slot, verb)
         if item["type"] in ("knob", "pot") and self.slot == "press":
             verb = "push the knob in"
         elif item["type"] == "slider":
@@ -1233,7 +1252,7 @@ class ButtonBoxTool(QMainWindow):
                 self.table.insertRow(row)
                 missing = "  (not on photo)" if self.photo and key and \
                     key not in self.photo_points else ""
-                texts = (title, panel.SLOT_NAMES[slot],
+                texts = (title, panel.slot_name(item, slot),
                          (key_label(key) if key else "—") + missing, self.names.get(key, ""))
                 for column, text in enumerate(texts):
                     cell = QTableWidgetItem(text)

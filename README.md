@@ -134,7 +134,8 @@ opens it too).
 
 1. Pick **Button**, **Encoder** (digital knob: a button per click), **Potmeter** (analog knob:
    an axis), **Dial** (a selector; type 2 to 30 in *Positions*), **Slider**
-   (set *Direction*), **2-pos switch** or **3-pos switch** and click where it sits.
+   **2-pos switch** or **3-pos switch** and click where it sits. A slider or switch can be mounted
+   sideways: set *Rotate*, or press **R**. A sideways switch asks for left and right.
 2. The tool asks for each thing it can send (switch up, down, middle; encoder left, right, push; potmeter
    turn, push).
    Do it on your box; *Skip* the ones that send nothing. A knob or slider that moves an axis is

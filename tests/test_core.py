@@ -1288,3 +1288,22 @@ def test_box_colour():
     assert panel.box_of([{"type": "box", "colour": "red"}])["colour"] is None
     mm = dict.fromkeys(("width", "length", *panel.SIDES), 100)
     assert panel.box_from_mm(mm, 0, colour="#2470c2")["colour"] == "#2470c2"
+
+
+def test_switches_turn_sideways():
+    switch = panel.make("switch3", 0.5, 0.5)
+    switch["text"] = "Gear"
+    switch["inputs"] = {"up": "JOY_BTN1", "down": "JOY_BTN2", "mid": "JOY_BTN3"}
+    upright = panel.spots([switch])
+    panel.turn(switch)
+    assert panel.sideways(switch)
+    assert [panel.slot_name(switch, s) for s in ("up", "down", "mid")] == ["Left", "Right", "Middle"]
+    assert panel.input_name(switch, "up") == "Gear Left"
+    turned = panel.spots([switch])
+    assert turned["JOY_BTN1"][0] < 0.5 < turned["JOY_BTN2"][0]
+    assert turned["JOY_BTN1"][1] == turned["JOY_BTN2"][1] == 0.5
+    kept = panel.clean([switch])
+    assert panel.sideways(kept[0]) and panel.spots(kept) == turned
+    panel.turn(switch)
+    assert not panel.sideways(switch) and panel.spots([switch]) == upright
+

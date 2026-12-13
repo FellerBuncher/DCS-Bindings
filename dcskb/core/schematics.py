@@ -279,17 +279,25 @@ def _control(draw, item: dict, names: dict, line, fill, text, face, ink) -> None
                                fill=part, outline=line, width=2)
     else:                                                # a lever in a slotted plate
         draw.rounded_rectangle((left, top, right, bottom), min(w, h) * .3, outline=line, width=4)
-        slot = w * .11
-        draw.rounded_rectangle((cx - slot, top + h * .14, cx + slot, bottom - h * .14), slot,
+        flat = panel_drawing.horizontal(item)            # mounted sideways: up is to the left
+        length, across = (w, h) if flat else (h, w)
+
+        def at(along, side=0):                           # from the centre, along the slot
+            return (cx + along, cy + side) if flat else (cx + side, cy + along)
+
+        slot = across * .11
+        draw.rounded_rectangle((*at(-length * .36, -slot), *at(length * .36, slot)), slot,
                                outline=line, width=3)
-        lever = cy - h * .2 if kind == "switch2" else cy
-        r = min(w * .3, h * .16)
-        draw.line((cx, cy, cx, lever), fill=line, width=int(slot))
-        draw.ellipse((cx - r, lever - r, cx + r, lever + r), fill=part, outline=line, width=2)
+        lever = -length * .2 if kind == "switch2" else 0
+        r = min(across * .3, length * .16)
+        draw.line((*at(0), *at(lever)), fill=line, width=int(slot))
+        x, y = at(lever)
+        draw.ellipse((x - r, y - r, x + r, y + r), fill=part, outline=line, width=2)
         marks = (-.37, .37) if kind == "switch2" else (-.37, 0, .37)
         for mark in marks:
-            y = cy + h * mark
-            draw.line((left - 10, y, left - 2, y), fill=line, width=4)
+            x, y = at(length * mark)
+            draw.line((x, top - 10, x, top - 2) if flat else (left - 10, y, left - 2, y),
+                      fill=line, width=4)
     caption = item["text"] or " / ".join(names[k] for k in item["inputs"].values() if names.get(k))
     if caption:
         room = max(150 * face.size / 24, w + 40)

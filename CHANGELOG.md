@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- DCS-ButtonBox: 2-pos and 3-pos switches can be rotated to sit sideways, like sliders (*Rotate*, or
+  the R key). A sideways switch has Left and Right instead of Up and Down.
+
 ## 1.3.0 - 2026-12-13
 
 - DCS-ButtonBox: **Box sizes…** draws a box from width, length and height, with a choice of
