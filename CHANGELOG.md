@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.1 - 2026-12-13
 
 - Both exes are much smaller, about 43 MB instead of 113 MB: OpenCV, NumPy and unused parts of
   Qt are no longer packed. The blur check for pictures now uses Pillow.
