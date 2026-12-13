@@ -15,13 +15,17 @@ def selftest(report: Path) -> int:
         os.environ["DCSKB_HOME"] = str(Path(temp) / "home")
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
         try:
-            import cv2  # noqa: F401  (blur check must be bundled)
+            import ssl
+
+            from PySide6.QtCore import QBuffer
+            from PySide6.QtPdf import QPdfDocument
             from PySide6.QtWidgets import QApplication
 
             from dcskb.core.service import KneeboardService
             from dcskb.ui.main_window import MainWindow
 
             app = QApplication.instance() or QApplication(sys.argv[:1])
+            ssl.create_default_context()              # picture downloads need this
             service = KneeboardService()
             service.config["output_dir"] = str(Path(temp) / "out")
             service.config["reminder_dir"] = str(Path(temp) / "desktop")
@@ -42,7 +46,18 @@ def selftest(report: Path) -> int:
                 if scan.modules:
                     results = service.generate(scan.modules[:2], log=messages.append)
                     lines.append(f"pages generated: {sum(len(r.files) for r in results)}")
-                    lines.append(f"grip reminder PDF: {any(Path(temp, 'desktop').glob('*.pdf'))}")
+                    reminders = list(Path(temp, "desktop").glob("*.pdf"))
+                    lines.append(f"grip reminder PDF: {bool(reminders)}")
+                    if reminders:                     # PDF import must be able to read one
+                        data = QBuffer()              # in memory: a loaded file stays locked
+                        data.setData(reminders[0].read_bytes())
+                        data.open(QBuffer.ReadOnly)
+                        document = QPdfDocument()
+                        document.load(data)
+                        if document.pageCount() < 1:
+                            raise RuntimeError("PDF reader cannot open a PDF")
+                        lines.append(f"PDF reader ok: {document.pageCount()} page(s)")
+                        document.close()
                     lines += [m for m in messages if m.startswith("ERROR")]
             app.processEvents()
             lines.append("RESULT: OK")

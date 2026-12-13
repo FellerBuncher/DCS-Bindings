@@ -18,7 +18,7 @@ from urllib.parse import urljoin, urlparse
 
 import requests
 from bs4 import BeautifulSoup
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageFilter, ImageStat, UnidentifiedImageError
 
 from .hardware import Item
 
@@ -80,6 +80,13 @@ def decode_image(data: bytes) -> Image.Image:
     return image.convert("RGBA")
 
 
+def sharpness(image: Image.Image) -> float:
+    """Variance of the Laplacian: low when there are no crisp edges."""
+    edges = image.convert("L").filter(
+        ImageFilter.Kernel((3, 3), (0, 1, 0, 1, -4, 1, 0, 1, 0), scale=1, offset=128))
+    return ImageStat.Stat(edges.crop((1, 1, image.width - 1, image.height - 1))).var[0]
+
+
 def quality(path: Path) -> tuple[str, str]:
     """("good" | "poor", explanation)."""
     try:
@@ -89,15 +96,9 @@ def quality(path: Path) -> tuple[str, str]:
         return "poor", "file cannot be read"
     if min(width, height) < MIN_SIDE or max(width, height) < GOOD_SIDE:
         return "poor", f"low resolution ({width}x{height})"
-    try:
-        import cv2
-        import numpy as np
-        with Image.open(path) as image:
-            grey = np.array(image.convert("L"))
-        if cv2.Laplacian(grey, cv2.CV_64F).var() < 20:
+    with Image.open(path) as image:
+        if sharpness(image) < 20:
             return "poor", f"looks blurry ({width}x{height})"
-    except ImportError:
-        pass
     return "good", f"{width}x{height}"
 
 

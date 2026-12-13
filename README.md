@@ -190,7 +190,7 @@ them away from DCS.
 ## Third-party components
 
 The exes contain Python, [Qt for Python (PySide6)](https://doc.qt.io/qtforpython-6/) under the
-LGPLv3, Pillow, OpenCV, NumPy, Requests, Beautiful Soup, Lupa (with Lua) and the PyInstaller
+LGPLv3, Pillow, Requests, Beautiful Soup, Lupa (with Lua) and the PyInstaller
 bootloader, each under its own licence. No product photos are included. DCS World and the hardware
 names belong to their owners; this tool is not affiliated with them.
 

@@ -1115,6 +1115,21 @@ def test_unchanged_pages_are_kept_and_changes_are_listed(dcs, tmp_path):
     assert all(p.is_file() for p in again.generate([module], log=lambda m: None)[0].files)
 
 
+def test_blurry_pictures_are_noticed(tmp_path):
+    from PIL import ImageDraw, ImageFilter
+
+    from dcskb.core.images import quality
+
+    picture = Image.new("RGB", (800, 600), "white")
+    draw = ImageDraw.Draw(picture)
+    for x in range(0, 800, 20):
+        draw.line((x, 0, x, 600), fill="black", width=4)
+    picture.save(tmp_path / "sharp.png")
+    picture.filter(ImageFilter.GaussianBlur(12)).save(tmp_path / "soft.png")
+    assert quality(tmp_path / "sharp.png")[0] == "good"
+    assert quality(tmp_path / "soft.png") == ("poor", "looks blurry (800x600)")
+
+
 def test_bindings_edited_in_dcs_are_noticed(dcs, tmp_path):
     service = KneeboardService(Config(tmp_path / "home"))
     service.installations = [dcs]

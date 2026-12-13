@@ -15,20 +15,8 @@ foreach ($tool in @(@('DCS-Bindings', 'main.py'), @('DCS-ButtonBox', 'buttonbox.
     $name, $entry = $tool
     & $python tools\version_info.py $name $version "build\$name.version"
     if ($LASTEXITCODE -ne 0) { throw "Version details failed for $name." }
-    & $python -m PyInstaller --noconfirm --clean --onefile --windowed `
-        --name $name `
-        --icon "$PSScriptRoot\dcskb\data\app.ico" `
-        --version-file "$PSScriptRoot\build\$name.version" `
-        --add-data "$PSScriptRoot\dcskb\data;dcskb\data" `
-        --hidden-import lupa.lua51 `
-        --exclude-module pytest `
-        --exclude-module tkinter `
-        --exclude-module PySide6.QtWebEngineCore `
-        --exclude-module PySide6.QtWebEngineWidgets `
-        --exclude-module PySide6.QtQml `
-        --exclude-module PySide6.QtQuick `
-        --specpath build `
-        $entry
+    $env:DCSKB_EXE, $env:DCSKB_ENTRY = $name, $entry
+    & $python -m PyInstaller --noconfirm --clean tools\exe.spec
     if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed for $name." }
 }
 Get-Item dist\DCS-Bindings.exe, dist\DCS-ButtonBox.exe |

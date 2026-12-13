@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Both exes are much smaller, about 43 MB instead of 113 MB: OpenCV, NumPy and unused parts of
+  Qt are no longer packed. The blur check for pictures now uses Pillow.
+
 ## 1.4.0 - 2026-12-13
 
 - DCS-ButtonBox: 2-pos and 3-pos switches can be rotated to sit sideways, like sliders (*Rotate*, or

@@ -137,7 +137,7 @@ entry, and the step can be retried.
 Order: manufacturer product page (`og:image`, URLs in `hardware.json`), image search, Wikimedia.
 Search results must contain at least two words of the product name. Only public http(s)
 addresses are fetched (every redirect re-checked), 15 MB and 40 MP caps, decode and re-encode with
-Pillow. Quality = resolution plus OpenCV Laplacian blur check; ranking favours manufacturer
+Pillow. Quality = resolution plus a Laplacian blur check (Pillow); ranking favours manufacturer
 domains, size and relevance. The user confirms before anything is sent online (product names only)
 and has the final choice; uploads always take precedence.
 
