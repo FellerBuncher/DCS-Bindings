@@ -157,7 +157,8 @@ that are not printed.
 
 **Top, bottom and sides** unfolds the box around its front, for controls you cannot see head-on.
 Place and draw there as on the front, or drag things across. Sides that have something on them
-appear on the kneeboard pages too.
+appear on the kneeboard pages too. **Faces as big as the front** gives them the size of the front,
+like a cube, instead of narrow strips.
 
 **Export**
 and **Import** share a box as one `.dcsbox` file. Whoever imports it can edit

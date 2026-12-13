@@ -2,7 +2,8 @@
 
 An object is ``{"type", "x", "y", "w", "h", "text", "inputs": {slot: DCS key}}``. ``x``/``y``
 are the centre and ``w``/``h`` the size, all as a fraction of the front of the box. The top,
-bottom and sides are drawn unfolded around the front, so a spot there lies below 0 or above 1. Squares and
+bottom and sides are drawn unfolded around the front, so a spot there lies below 0 or above 1.
+They are narrow strips, or as big as the front when the objects say ``full``. Squares and
 rectangles also have ``corner`` (how round) and dials ``positions``. Any object may have a
 ``colour``, and a closed shape a ``fill`` ("#rrggbb"; absent means the standard look). Free
 shapes ("poly") and lines also have ``points``, from which ``x``/``y``/``w``/``h`` follow, and may
@@ -78,14 +79,59 @@ def _within(value, low: float, high: float) -> float:
 
 
 def place(value, axis: int) -> float:
-    """A position across (0) or down (1), kept on the unfolded box."""
-    reach = DEPTH / SIZE[axis]
-    return _within(value, -reach, 1 + reach)
+    """A position across (0) or down (1), at most one whole face beyond the front."""
+    return _within(value, -1.0, 2.0)
 
 
 def span(value, axis: int) -> float:
     """A width (0) or height (1)."""
-    return _within(value, 0.0, 1 + 2 * DEPTH / SIZE[axis])
+    return _within(value, 0.0, 3.0)
+
+
+def depth(axis: int, full: bool) -> int:
+    """How far the faces reach from the front: across for the sides, down for top and bottom."""
+    return SIZE[axis] if full else DEPTH
+
+
+def full_faces(drawing: list[dict]) -> bool:
+    return any(item.get("full") for item in drawing)
+
+
+def mark_faces(drawing: list[dict], full: bool) -> None:
+    for item in drawing:
+        if full:
+            item["full"] = True
+        else:
+            item.pop("full", None)
+
+
+def resize_faces(drawing: list[dict], full: bool) -> None:
+    """Change the size of the faces, keeping each object at the same share of its face."""
+    for item in drawing:
+        side = face(item)
+        if not side or bool(item.get("full")) == full:
+            continue
+        axis = 0 if side in ("left", "right") else 1
+        near = side in ("left", "top")
+        reach, size = depth(axis, full), SIZE[axis]
+        centre = item["xy"[axis]]
+        away = (-centre if near else centre - 1) * size * reach / depth(axis, not full)
+        length = item["wh"[axis]] * size
+        if item["type"] in SHAPE_TYPES:
+            length = min(length, reach)                     # a drawing must fit its face
+        away = max(length / 2, min(reach - length / 2, away)) if length < reach else reach / 2
+        new = {name: item[name] for name in "xywh"}
+        new["xy"[axis]] = round(-away / size if near else 1 + away / size, 4)
+        new["wh"[axis]] = round(length / size, 4)
+        if item["type"] == "square" or item["type"] == "circle":
+            other = 1 - axis                                # keep it square or round
+            new["wh"[other]] = round(new["wh"[axis]] * size / SIZE[other], 4)
+        item["full"] = full
+        if item["type"] in PATH_TYPES:
+            reshape(item, *(new[name] for name in "xywh"))
+        else:
+            item.update(new)
+    mark_faces(drawing, full)
 
 
 def _spot(x, y) -> list[float]:
@@ -109,11 +155,12 @@ def sides(drawing: list[dict]) -> set[str]:
     return found - {""}
 
 
-def sheet(shown) -> tuple[int, int, int, int]:
+def sheet(shown, full: bool = False) -> tuple[int, int, int, int]:
     """(left, top, width, height) of the front with these sides, in front drawing pixels."""
-    left, top = (DEPTH if "left" in shown else 0), (DEPTH if "top" in shown else 0)
-    return (-left, -top, SIZE[0] + left + (DEPTH if "right" in shown else 0),
-            SIZE[1] + top + (DEPTH if "bottom" in shown else 0))
+    across, down = depth(0, full), depth(1, full)
+    left, top = (across if "left" in shown else 0), (down if "top" in shown else 0)
+    return (-left, -top, SIZE[0] + left + (across if "right" in shown else 0),
+            SIZE[1] + top + (down if "bottom" in shown else 0))
 
 
 def clamp(x: float, y: float, area: tuple) -> tuple[float, float]:
@@ -219,7 +266,8 @@ def to_path(item: dict) -> dict:
 
 def reshape(item: dict, x: float, y: float, w: float, h: float) -> None:
     """Move and stretch a path to a new position and size; it stays on the panel."""
-    across_, down_ = DEPTH / SIZE[0], DEPTH / SIZE[1]
+    full = bool(item.get("full"))
+    across_, down_ = depth(0, full) / SIZE[0], depth(1, full) / SIZE[1]
     x = min(max(x, w / 2 - across_), 1 + across_ - w / 2)
     y = min(max(y, h / 2 - down_), 1 + down_ - h / 2)
     across = w / item["w"] if item["w"] else 1
@@ -340,6 +388,8 @@ def clean(drawing) -> list[dict]:
                 make(kind, entry["x"], entry["y"], entry["w"], entry["h"], **settings)
             text = entry.get("text", "")
             item["text"] = " ".join(text.split())[:80] if isinstance(text, str) else ""
+            if entry.get("full") is True:
+                item["full"] = True
             inputs = entry.get("inputs", {})
             for slot in slots(item):
                 key = inputs.get(slot)

@@ -946,7 +946,7 @@ def test_panel_drawing_inputs_follow_their_object():
             "inputs": {"press": "JOY_BTN4"}}]
     cleaned = panel.clean(bad)
     assert [o["inputs"] for o in cleaned] == [{}, {"press": "JOY_BTN4"}, {}]
-    assert (cleaned[0]["x"], cleaned[0]["y"], cleaned[0]["text"]) == (1.2444, -0.22, "")  # kept on the box
+    assert (cleaned[0]["x"], cleaned[0]["y"], cleaned[0]["text"]) == (2.0, -1.0, "")  # no further than a face
 
 
 def test_drawn_box_is_saved_shared_and_rendered(tmp_path):
@@ -1206,7 +1206,7 @@ def test_top_bottom_and_sides():
     top, left = panel.make("button", 0.5, -0.1), panel.make("button", -0.1, 0.5)
     assert [panel.face(o) for o in (front, top, left)] == ["", "top", "left"]
     assert panel.sides([front]) == set() and panel.sides([front, top, left]) == {"top", "left"}
-    assert panel.make("button", -9, 9)["x"] == round(-220 / 900, 4)
+    assert panel.make("button", -9, 9)["x"] == -1.0               # at most a whole face out
     assert panel.sheet(set()) == (0, 0, 900, 1000)
     assert panel.sheet(panel.SIDES) == (-220, -220, 1340, 1440)
     x, y = panel.clamp(-0.2, -0.05, panel.sheet(panel.SIDES))
@@ -1220,3 +1220,26 @@ def test_top_bottom_and_sides():
     assert spots["JOY_BTN2"] == pytest.approx((0.5, 720 / 1220), abs=1e-3)
     plain, _ = schematics.custom_panel({}, {}, drawing=[front])
     assert plain.size == (900, 1000)                             # a flat box looks as before
+
+
+def test_faces_as_big_as_the_front():
+    middle_of_top = panel.make("button", 0.5, -0.11)
+    plate = panel.make("rect", -0.12, 0.5, 0.2, 0.3)             # on the left strip
+    line = panel.make_path("line", [(1.05, 0.2), (1.05, 0.6)])   # on the right strip
+    drawing = [middle_of_top, plate, line]
+    panel.resize_faces(drawing, True)
+    assert panel.full_faces(drawing) and all(o["full"] for o in drawing)
+    assert middle_of_top["y"] == pytest.approx(-0.5, abs=1e-3)   # still in the middle
+    assert [panel.face(o) for o in drawing] == ["top", "left", "right"]
+    assert panel.sheet(panel.SIDES, True) == (-900, -1000, 2700, 3000)
+    assert panel.clean(drawing) == drawing
+    image, _ = schematics.custom_panel({}, {}, drawing=drawing)
+    assert image.size == (2700, 2000)
+    panel.resize_faces(drawing, False)
+    assert not panel.full_faces(drawing)
+    assert middle_of_top["y"] == pytest.approx(-0.11, abs=1e-3)
+    big = panel.make("square", 0.5, -0.5, 0.8, 0.72)
+    big["full"] = True
+    panel.resize_faces([big], False)                             # shrunk into the strip
+    assert big["h"] * 1000 == pytest.approx(220, abs=1) and big["w"] * 900 == pytest.approx(220, abs=1)
+    assert -0.22 <= big["y"] - big["h"] / 2 and big["y"] + big["h"] / 2 <= 0.001

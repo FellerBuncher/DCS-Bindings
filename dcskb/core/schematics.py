@@ -95,20 +95,24 @@ def warthog_throttle(draw: ImageDraw.ImageDraw, line, fill) -> dict:
 
 def custom_panel(panel: dict, names: dict, line=(90, 100, 110), fill=(210, 214, 218),
                  text=(20, 24, 28), drawing: list | None = None,
-                 sides=None) -> tuple[Image.Image, dict]:
+                 sides=None, full=None) -> tuple[Image.Image, dict]:
     """Draw a user-designed button box: its drawing, or just its control positions.
 
-    ``sides`` are shown around the front; by default those with something on them.
+    ``sides`` are shown around the front; by default those with something on them. ``full``
+    makes them as big as the front; by default as the drawing says.
     """
     from .render import font
 
     original = drawing = drawing or panel_drawing.from_panel(panel)
     sides = panel_drawing.sides(drawing) if sides is None else set(sides)
-    area = panel_drawing.sheet(sides)
+    full = panel_drawing.full_faces(drawing) if full is None else full
+    area = panel_drawing.sheet(sides, full)
     left, top = -area[0], -area[1]
     image = Image.new("RGBA", area[2:], (255, 255, 255, 0))
     draw = ImageDraw.Draw(image)
-    face = font(24)
+    # A picture with big faces is shrunk further on the page: write larger.
+    zoom = max(1.0, area[2] / 1340, area[3] / 1440)
+    face = font(round(24 * zoom))
     right, bottom = left + SIZE[0], top + SIZE[1]
     strips = {"top": (left + 8, 8, right - 8, top + 4),
               "bottom": (left + 8, bottom - 4, right - 8, area[3] - 8),
@@ -118,7 +122,7 @@ def custom_panel(panel: dict, names: dict, line=(90, 100, 110), fill=(210, 214, 
         if side in sides:
             x0, y0, x1, y1 = strips[side]
             draw.rounded_rectangle((x0, y0, x1, y1), 18, fill=fill, outline=line, width=3)
-            draw.text((x0 + 14, y0 + 10), side.upper(), font=font(20), fill=line)
+            draw.text((x0 + 14, y0 + 10), side.upper(), font=font(round(20 * zoom)), fill=line)
     draw.rounded_rectangle((left + 8, top + 8, right - 8, bottom - 8), 36, fill=fill,
                            outline=line, width=5)
     drawing = [panel_drawing.shifted(item, area) for item in drawing]
@@ -235,7 +239,7 @@ def _control(draw, item: dict, names: dict, line, fill, text, face) -> None:
         positions = item["positions"]
         r = min(w, h) * .27
         draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=body, outline=line, width=5)
-        small = face if positions <= 12 else font(18)
+        small = font(24 if positions <= 12 else 18)
         for index in range(positions):
             angle = panel_drawing.dial_angle(index, positions)
             reach = panel_drawing.dial_radius(index, positions)
@@ -276,7 +280,9 @@ def _control(draw, item: dict, names: dict, line, fill, text, face) -> None:
             draw.line((left - 10, y, left - 2, y), fill=line, width=4)
     caption = item["text"] or " / ".join(names[k] for k in item["inputs"].values() if names.get(k))
     if caption:
-        draw.text((cx, bottom + 22), fit(caption, face, max(150, w + 40)), font=face, fill=text,
+        room = max(150 * face.size / 24, w + 40)
+        draw.text((cx, bottom + 22 + (face.size - 24) / 2), fit(caption, face, room), font=face,
+                  fill=text,
                   anchor="mm")
 
 

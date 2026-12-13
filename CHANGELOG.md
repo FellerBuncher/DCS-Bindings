@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- DCS-ButtonBox: **Faces as big as the front** for the top, bottom and sides. Version 1.2.0 would
+  show them as narrow strips again.
+
 ## 1.2.0 - 2026-12-13
 
 - DCS-ButtonBox: controls and shapes on the top, bottom and sides of the box, shown unfolded around

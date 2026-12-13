@@ -193,6 +193,12 @@ class ButtonBoxTool(QMainWindow):
         self.faces.toggled.connect(lambda _: self._redraw())
         options.addWidget(self.faces)
         options.addSpacing(14)
+        self.full = QCheckBox("Faces as big as the front")
+        self.full.setToolTip("Top, bottom and sides get the size of the front, like a cube, "
+                             "instead of narrow strips")
+        self.full.toggled.connect(self._full_changed)
+        options.addWidget(self.full)
+        options.addSpacing(14)
         self.axes = QCheckBox("Detect knobs and sliders that move an axis")
         self.axes.setChecked(True)
         self.axes.toggled.connect(self._axes_changed)
@@ -360,9 +366,12 @@ class ButtonBoxTool(QMainWindow):
                     item["text"] = self.names.get(next(iter(item["inputs"].values())), "")
         else:
             self.item_id = self.service.hardware.new_custom_id()
-        self.faces.blockSignals(True)
-        self.faces.setChecked(bool(panel.sides(self.objects)))
-        self.faces.blockSignals(False)
+        for box_, on in ((self.full, panel.full_faces(self.objects)),
+                         (self.faces, bool(panel.sides(self.objects))
+                          or panel.full_faces(self.objects))):
+            box_.blockSignals(True)
+            box_.setChecked(on)
+            box_.blockSignals(False)
         self.name.setText(self.item.name if self.item else "")
         self.auto.setChecked(bool(self.item.match) if self.item else True)
         self.boxes.clear()
@@ -413,6 +422,10 @@ class ButtonBoxTool(QMainWindow):
             self._say("Nothing to undo.", "info")
             return
         self.objects, self.names, self.photo_points = self.history.pop()
+        if self.objects:                         # the faces go back to their size too
+            self.full.blockSignals(True)
+            self.full.setChecked(panel.full_faces(self.objects))
+            self.full.blockSignals(False)
         self.typing = None
         self.selected, self.slot, self.vertex = -1, "", -1
         self._changed()
@@ -706,6 +719,25 @@ class ButtonBoxTool(QMainWindow):
         except OSError:
             pass                                 # only the preference is lost
 
+    def _full_changed(self, on: bool):
+        self.cancel()
+        self.board.cancel_draft()
+        if self.objects:
+            self._remember()
+            panel.resize_faces(self.objects, on)
+            self.dirty = True
+        if on and not self.faces.isChecked():
+            self.faces.blockSignals(True)
+            self.faces.setChecked(True)
+            self.faces.blockSignals(False)
+        self.vertex = -1
+        self._update()
+
+    def _on_box(self, x: float, y: float) -> tuple[float, float]:
+        """A position kept on the faces, whether they are shown or not."""
+        x, y = panel.clamp(x, y, panel.sheet(panel.SIDES, self.full.isChecked()))
+        return round(x, 4), round(y, 4)
+
     def click_photo(self, x: float, y: float):
         """On a photo you point at a control instead of drawing it."""
         if self.waiting:                             # just move the waiting spot
@@ -960,7 +992,7 @@ class ButtonBoxTool(QMainWindow):
 
     def set_geometry(self, index: int, x: float, y: float, w: float, h: float):
         item = self.objects[index]
-        values = [panel.place(x, 0), panel.place(y, 1), panel.span(w, 0), panel.span(h, 1)]
+        values = [*self._on_box(x, y), panel.span(w, 0), panel.span(h, 1)]
         if item["type"] in panel.PATH_TYPES:
             panel.reshape(item, *values)
         else:
@@ -976,8 +1008,8 @@ class ButtonBoxTool(QMainWindow):
             if self._path() and self.vertex >= 0:
                 x, y = item["points"][self.vertex]
                 self.move_point(self.selected, self.vertex,
-                                panel.place(x + dx * step / panel.SIZE[0], 0),
-                                panel.place(y + dy * step / panel.SIZE[1], 1))
+                                *self._on_box(x + dx * step / panel.SIZE[0],
+                                              y + dy * step / panel.SIZE[1]))
                 return
             self.set_geometry(self.selected, item["x"] + dx * step / panel.SIZE[0],
                               item["y"] + dy * step / panel.SIZE[1], item["w"], item["h"])
@@ -1036,7 +1068,8 @@ class ButtonBoxTool(QMainWindow):
         twin["inputs"] = {}
         shift = item["w"] + 2 * GRID / panel.SIZE[0]
         right = item["x"] + shift
-        across = round(right if right < panel.place(2, 0) else item["x"] - shift, 4)
+        edge = 1 + panel.depth(0, self.full.isChecked()) / panel.SIZE[0]
+        across = round(right if right < edge else item["x"] - shift, 4)
         if twin["type"] in panel.PATH_TYPES:
             panel.reshape(twin, across, twin["y"], twin["w"], twin["h"])
         else:
@@ -1133,15 +1166,17 @@ class ButtonBoxTool(QMainWindow):
         self.table.blockSignals(False)
 
     def _redraw(self):
+        full = self.full.isChecked()
+        panel.mark_faces(self.objects, full)     # also what was just added
         if self.photo:
             self.board.background = QPixmap(str(self.photo))
             self.board.sheet = (0, 0, *panel.SIZE)
         else:
             shown = set(panel.SIDES) if self.faces.isChecked() else panel.sides(self.objects)
             image, _ = schematics.custom_panel(panel.spots(self.objects), self.names,
-                                               drawing=self.objects or [], sides=shown)
+                                               drawing=self.objects or [], sides=shown, full=full)
             self.board.background = pixmap(image)
-            self.board.sheet = panel.sheet(shown)
+            self.board.sheet = panel.sheet(shown, full)
         self.board.drawing_enabled = self.photo is None
         self.board.objects = self.objects
         self.board.points = dict(self.points())
@@ -1190,6 +1225,7 @@ class ButtonBoxTool(QMainWindow):
             self.manual.setCurrentIndex(max(0, self.manual.findData(self.current_key())))
         self.drawn_button.setEnabled(self.photo is not None)
         self.faces.setEnabled(self.photo is None)
+        self.full.setEnabled(self.photo is None)
         for choice in self.tool_group.buttons():        # no drawing on top of a photo
             choice.setEnabled(not self.photo or choice.property("tool") not in panel.SHAPE_TYPES)
         names = self.reader.names if self.reader else {}
