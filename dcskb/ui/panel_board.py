@@ -7,7 +7,7 @@ from __future__ import annotations
 import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import QWidget
 
 from ..core import panel
@@ -48,6 +48,7 @@ class Board(QWidget):
         self.tool = "button"
         self.snap = True
         self.grid = False                        # guide lines, never printed
+        self.sheet = (0, 0, *panel.SIZE)         # what the background shows, in front pixels
         self.vertex = -1                         # selected point of the selected path
         self.draft: list[tuple] = []             # points of the path being drawn
         self.hover: tuple | None = None
@@ -97,8 +98,8 @@ class Board(QWidget):
         else:
             side = max(abs(dx), abs(dy))
             dx, dy = math.copysign(side, dx), math.copysign(side, dy)
-        return tuple(min(1.0, max(0.0, v + d / size))
-                     for v, d, size in zip(last, (dx, dy), panel.SIZE))
+        return panel.clamp(*(v + d / size for v, d, size in zip(last, (dx, dy), panel.SIZE)),
+                           self.sheet)
 
     def _near(self, spot, position, reach: int = 10) -> bool:
         delta = self.centre(spot) - position
@@ -136,11 +137,14 @@ class Board(QWidget):
 
     def centre(self, point) -> QPointF:
         area = self.area()
-        return QPointF(area.x() + point[0] * area.width(), area.y() + point[1] * area.height())
+        x, y, width, height = self.sheet
+        return QPointF(area.x() + (point[0] * panel.SIZE[0] - x) / width * area.width(),
+                       area.y() + (point[1] * panel.SIZE[1] - y) / height * area.height())
 
     def outline(self, item: dict) -> QRectF:
         area = self.area()
-        width, height = item["w"] * area.width(), item["h"] * area.height()
+        width = item["w"] * panel.SIZE[0] / self.sheet[2] * area.width()
+        height = item["h"] * panel.SIZE[1] / self.sheet[3] * area.height()
         middle = self.centre((item["x"], item["y"]))
         return QRectF(middle.x() - width / 2, middle.y() - height / 2, width, height)
 
@@ -148,14 +152,23 @@ class Board(QWidget):
         area = self.area()
         if area.isEmpty():
             return None
-        return (min(1.0, max(0.0, (position.x() - area.x()) / area.width())),
-                min(1.0, max(0.0, (position.y() - area.y()) / area.height())))
+        x, y, width, height = self.sheet
+        return panel.clamp((x + (position.x() - area.x()) / area.width() * width) / panel.SIZE[0],
+                           (y + (position.y() - area.y()) / area.height() * height) / panel.SIZE[1],
+                           self.sheet)
+
+    def _across(self, pixels: float) -> float:
+        """A distance on screen as a fraction of the front's width."""
+        return pixels / self.area().width() * self.sheet[2] / panel.SIZE[0]
+
+    def _down(self, pixels: float) -> float:
+        return pixels / self.area().height() * self.sheet[3] / panel.SIZE[1]
 
     def _snapped(self, spot: tuple[float, float]) -> tuple[float, float]:
         if not (self.snap and self.drawing_enabled):
             return spot
-        return tuple(min(1.0, max(0.0, round(v * size / GRID) * GRID / size))
-                     for v, size in zip(spot, panel.SIZE))
+        return panel.clamp(*(round(v * size / GRID) * GRID / size
+                             for v, size in zip(spot, panel.SIZE)), self.sheet)
 
     # -- painting ----------------------------------------------------------------
     def paintEvent(self, event):
@@ -210,7 +223,7 @@ class Board(QWidget):
             if self.tool == "circle":
                 painter.drawEllipse(self._band)
             else:
-                radius = panel.CORNERS[self.corner] * self.area().width() / panel.SIZE[0]
+                radius = panel.CORNERS[self.corner] * self.area().width() / self.sheet[2]
                 painter.drawRoundedRect(self._band, radius, radius)
         if self.pending:
             centre = self.centre(self.pending)
@@ -221,17 +234,26 @@ class Board(QWidget):
             painter.drawText(QRectF(centre.x() - 20, centre.y() - 10, 40, 20), Qt.AlignCenter, "?")
 
     def _paint_grid(self, painter):
-        area = self.area()
-        for axis, size in enumerate(panel.SIZE):
-            for number in range(1, size // GRID):
-                painter.setPen(QPen(QColor(22, 104, 168, 90 if number % 5 == 0 else 40), 1))
-                share = number * GRID / size
-                if axis:
-                    y = area.y() + share * area.height()
-                    painter.drawLine(QPointF(area.x(), y), QPointF(area.right(), y))
-                else:
-                    x = area.x() + share * area.width()
-                    painter.drawLine(QPointF(x, area.y()), QPointF(x, area.bottom()))
+        area, (x0, y0, width, height) = self.area(), self.sheet
+        painter.save()                           # not over the empty corners between sides
+        across, down = (panel.SIZE[0], 0, x0, width), (panel.SIZE[1], 1, y0, height)
+        faces = QRegion()
+        for size, axis, start, total in (across, down):
+            span = area.height() if axis else area.width()
+            low = (-start) / total * span
+            front = size / total * span
+            faces |= QRegion(QRectF(area.x(), area.y() + low, area.width(), front).toRect() if axis
+                             else QRectF(area.x() + low, area.y(), front, area.height()).toRect())
+        painter.setClipRegion(faces)
+        for number in range(x0 // GRID + 1, (x0 + width) // GRID):
+            painter.setPen(QPen(QColor(22, 104, 168, 90 if number % 5 == 0 else 40), 1))
+            x = area.x() + (number * GRID - x0) / width * area.width()
+            painter.drawLine(QPointF(x, area.y()), QPointF(x, area.bottom()))
+        for number in range(y0 // GRID + 1, (y0 + height) // GRID):
+            painter.setPen(QPen(QColor(22, 104, 168, 90 if number % 5 == 0 else 40), 1))
+            y = area.y() + (number * GRID - y0) / height * area.height()
+            painter.drawLine(QPointF(area.x(), y), QPointF(area.right(), y))
+        painter.restore()
 
     @staticmethod
     def _handle(box: QRectF, path: bool = False) -> QRectF:
@@ -389,9 +411,9 @@ class Board(QWidget):
             # A path snaps by its top left corner, so that its points stay on the grid.
             half = (origin["w"] / 2, origin["h"] / 2) if origin["type"] in panel.PATH_TYPES \
                 else (0, 0)
-            left, top = self._snapped(
-                (min(1.0, max(0.0, origin["x"] - half[0] + delta.x() / area.width())),
-                 min(1.0, max(0.0, origin["y"] - half[1] + delta.y() / area.height()))))
+            left, top = self._snapped(panel.clamp(
+                origin["x"] - half[0] + self._across(delta.x()),
+                origin["y"] - half[1] + self._down(delta.y()), self.sheet))
             x, y = left + half[0], top + half[1]
             self.geometry_changed.emit(index, x, y, origin["w"], origin["h"])
         else:
@@ -404,13 +426,13 @@ class Board(QWidget):
         index, origin = self._drag[2]
         area = self.area()
         box = self.outline(origin)
-        smallest = panel.MIN_SIZE * area.width() / panel.SIZE[0]
+        smallest = panel.MIN_SIZE * area.width() / self.sheet[2]
         width = max(smallest, position.x() - box.left())
         height = max(smallest, position.y() - box.top())
         if origin["type"] not in ("rect", "slider", *panel.PATH_TYPES):     # everything else keeps its proportions
             factor = max(width / box.width(), height / box.height())
             width, height = box.width() * factor, box.height() * factor
-        w, h = min(1.0, width / area.width()), min(1.0, height / area.height())
+        w, h = panel.span(self._across(width), 0), panel.span(self._down(height), 1)
         self.geometry_changed.emit(index, origin["x"] + (w - origin["w"]) / 2,
                                    origin["y"] + (h - origin["h"]) / 2, w, h)
 
@@ -435,11 +457,11 @@ class Board(QWidget):
         if not drag or drag[0] != "draw":
             return
         area = self.area()
-        smallest = panel.MIN_SIZE * area.width() / panel.SIZE[0]
+        smallest = panel.MIN_SIZE * area.width() / self.sheet[2]
         if band and min(band.width(), band.height()) >= smallest:
             middle = self._spot(band.center())
-            self.placed.emit(self.tool, *middle, band.width() / area.width(),
-                             band.height() / area.height())
+            self.placed.emit(self.tool, *middle, self._across(band.width()),
+                             self._down(band.height()))
         elif spot := self._spot(drag[1]):                        # a plain click
             self.placed.emit(self.tool, *self._snapped(spot), None, None)
         self.update()

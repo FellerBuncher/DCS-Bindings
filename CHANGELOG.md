@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- DCS-ButtonBox: controls and shapes on the top, bottom and sides of the box, shown unfolded around
+  the front, also on the kneeboard pages. Version 1.1.0 would pull them onto the front.
+
 ## 1.1.0 - 2026-12-12
 
 ### DCS-ButtonBox

@@ -1,7 +1,8 @@
 """The drawing of a home-made button box: plain shapes and standard controls.
 
 An object is ``{"type", "x", "y", "w", "h", "text", "inputs": {slot: DCS key}}``. ``x``/``y``
-are the centre and ``w``/``h`` the size, all as a fraction of the panel. Squares and
+are the centre and ``w``/``h`` the size, all as a fraction of the front of the box. The top,
+bottom and sides are drawn unfolded around the front, so a spot there lies below 0 or above 1. Squares and
 rectangles also have ``corner`` (how round) and dials ``positions``. Any object may have a
 ``colour``, and a closed shape a ``fill`` ("#rrggbb"; absent means the standard look). Free
 shapes ("poly") and lines also have ``points``, from which ``x``/``y``/``w``/``h`` follow, and may
@@ -14,7 +15,9 @@ from __future__ import annotations
 import math
 import re
 
-SIZE = (900, 1000)                       # panel, in drawing pixels
+SIZE = (900, 1000)                       # front panel, in drawing pixels
+DEPTH = 220                              # of the top, bottom and sides
+SIDES = ("top", "bottom", "left", "right")
 PATH_TYPES = ("poly", "line")              # drawn point by point
 SHAPE_TYPES = ("square", "rect", "circle") + PATH_TYPES
 CONTROL_TYPES = ("button", "knob", "pot", "dial", "slider", "switch2", "switch3")
@@ -67,11 +70,72 @@ MAX_OBJECTS = 300
 _KEY = re.compile(r"JOY_[A-Z0-9_]{1,24}")
 
 
-def _unit(value) -> float:
+def _within(value, low: float, high: float) -> float:
     number = float(value)
     if number != number:                                   # NaN
         raise ValueError("not a number")
-    return round(min(1.0, max(0.0, number)), 4)
+    return round(min(high, max(low, number)), 4)
+
+
+def place(value, axis: int) -> float:
+    """A position across (0) or down (1), kept on the unfolded box."""
+    reach = DEPTH / SIZE[axis]
+    return _within(value, -reach, 1 + reach)
+
+
+def span(value, axis: int) -> float:
+    """A width (0) or height (1)."""
+    return _within(value, 0.0, 1 + 2 * DEPTH / SIZE[axis])
+
+
+def _spot(x, y) -> list[float]:
+    return [place(x, 0), place(y, 1)]
+
+
+def face(item: dict) -> str:
+    """Which side of the box an object sits on; "" for the front."""
+    x, y = item["x"], item["y"]
+    return "left" if x < 0 else "right" if x > 1 else "top" if y < 0 else \
+        "bottom" if y > 1 else ""
+
+
+def sides(drawing: list[dict]) -> set[str]:
+    """The sides that have something on them."""
+    found = {face(item) for item in drawing}
+    for item in drawing:                         # a shape may reach round the edge
+        for x, y in item.get("points", ()):
+            found.add(face({"x": x if abs(x - .5) > .5 + 20 / SIZE[0] else .5,
+                            "y": y if abs(y - .5) > .5 + 20 / SIZE[1] else .5}))
+    return found - {""}
+
+
+def sheet(shown) -> tuple[int, int, int, int]:
+    """(left, top, width, height) of the front with these sides, in front drawing pixels."""
+    left, top = (DEPTH if "left" in shown else 0), (DEPTH if "top" in shown else 0)
+    return (-left, -top, SIZE[0] + left + (DEPTH if "right" in shown else 0),
+            SIZE[1] + top + (DEPTH if "bottom" in shown else 0))
+
+
+def clamp(x: float, y: float, area: tuple) -> tuple[float, float]:
+    """Keep a spot on the drawn faces; the empty corners between the sides are not one."""
+    x = min((area[0] + area[2]) / SIZE[0], max(area[0] / SIZE[0], x))
+    y = min((area[1] + area[3]) / SIZE[1], max(area[1] / SIZE[1], y))
+    across, down = max(-x, x - 1, 0) * SIZE[0], max(-y, y - 1, 0) * SIZE[1]
+    if across and down:
+        if across < down:
+            x = min(1.0, max(0.0, x))
+        else:
+            y = min(1.0, max(0.0, y))
+    return x, y
+
+
+def shifted(item: dict, area: tuple) -> dict:
+    """The object as it lies on a sheet: ``box`` and ``path`` then give sheet pixels."""
+    dx, dy = -area[0] / SIZE[0], -area[1] / SIZE[1]
+    moved = {**item, "x": item["x"] + dx, "y": item["y"] + dy}
+    if "points" in item:
+        moved["points"] = [[x + dx, y + dy] for x, y in item["points"]]
+    return moved
 
 
 def _between(value, choices, default: int) -> int:
@@ -113,17 +177,17 @@ def configure(item: dict, corner=None, positions=None, colour=None, fill=None) -
 def make(kind: str, x: float, y: float, w: float | None = None, h: float | None = None,
          text: str = "", **settings) -> dict:
     """A new object; a missing size means the standard one."""
-    item = configure({"type": kind, "x": _unit(x), "y": _unit(y), "text": text, "inputs": {}},
+    item = configure({"type": kind, "x": place(x, 0), "y": place(y, 1), "text": text, "inputs": {}},
                      **settings)
     width, height = standard_size(kind, item.get("positions", DEFAULT_POSITIONS))
-    item["w"] = _unit(width / SIZE[0] if w is None else w)
-    item["h"] = _unit(height / SIZE[1] if h is None else h)
+    item["w"] = span(width / SIZE[0] if w is None else w, 0)
+    item["h"] = span(height / SIZE[1] if h is None else h, 1)
     return item
 
 
 def make_path(kind: str, points, text: str = "", **settings) -> dict:
     """A free shape or line through these points (fractions of the panel)."""
-    spots_ = [[_unit(x), _unit(y)] for x, y in list(points)[:MAX_POINTS]]
+    spots_ = [_spot(x, y) for x, y in list(points)[:MAX_POINTS]]
     if len(spots_) < MIN_POINTS[kind]:
         raise ValueError("not enough points")
     item = configure({"type": kind, "points": spots_, "text": text, "inputs": {}}, **settings)
@@ -133,8 +197,9 @@ def make_path(kind: str, points, text: str = "", **settings) -> dict:
 def fit(item: dict) -> dict:
     """Put a path's position and size around its points."""
     xs, ys = zip(*item["points"])
-    item["x"], item["y"] = _unit((min(xs) + max(xs)) / 2), _unit((min(ys) + max(ys)) / 2)
-    item["w"], item["h"] = _unit(max(xs) - min(xs)), _unit(max(ys) - min(ys))
+    item["x"] = place((min(xs) + max(xs)) / 2, 0)
+    item["y"] = place((min(ys) + max(ys)) / 2, 1)
+    item["w"], item["h"] = span(max(xs) - min(xs), 0), span(max(ys) - min(ys), 1)
     return item
 
 
@@ -147,18 +212,19 @@ def to_path(item: dict) -> dict:
     else:
         points = [(cx - rx, cy - ry), (cx + rx, cy - ry), (cx + rx, cy + ry), (cx - rx, cy + ry)]
     item["type"] = "poly"
-    item["points"] = [[_unit(x), _unit(y)] for x, y in points]
+    item["points"] = [_spot(x, y) for x, y in points]
     configure(item)
     return fit(item)
 
 
 def reshape(item: dict, x: float, y: float, w: float, h: float) -> None:
     """Move and stretch a path to a new position and size; it stays on the panel."""
-    x = min(max(x, w / 2), 1 - w / 2)
-    y = min(max(y, h / 2), 1 - h / 2)
+    across_, down_ = DEPTH / SIZE[0], DEPTH / SIZE[1]
+    x = min(max(x, w / 2 - across_), 1 + across_ - w / 2)
+    y = min(max(y, h / 2 - down_), 1 + down_ - h / 2)
     across = w / item["w"] if item["w"] else 1
     down = h / item["h"] if item["h"] else 1
-    item["points"] = [[_unit(x + (px - item["x"]) * across), _unit(y + (py - item["y"]) * down)]
+    item["points"] = [_spot(x + (px - item["x"]) * across, y + (py - item["y"]) * down)
                       for px, py in item["points"]]
     fit(item)
 
@@ -171,7 +237,7 @@ def insert_point(item: dict, edge: int, spot) -> int:
     """A new point on the edge that starts at ``edge``; returns its number, or -1 if full."""
     if len(item["points"]) >= MAX_POINTS or not 0 <= edge < edges(item):
         return -1
-    item["points"].insert(edge + 1, [_unit(spot[0]), _unit(spot[1])])
+    item["points"].insert(edge + 1, _spot(spot[0], spot[1]))
     fit(item)
     return edge + 1
 
@@ -197,8 +263,8 @@ def cut_corner(item: dict, index: int) -> bool:
         dx, dy = (other[0] - corner[0]) * SIZE[0], (other[1] - corner[1]) * SIZE[1]
         length = math.hypot(dx, dy)
         share = min(CUT, length * .45) / length if length else 0
-        cut.append([_unit(corner[0] + (other[0] - corner[0]) * share),
-                    _unit(corner[1] + (other[1] - corner[1]) * share)])
+        cut.append(_spot(corner[0] + (other[0] - corner[0]) * share,
+                         corner[1] + (other[1] - corner[1]) * share))
     points[index:index + 1] = cut
     fit(item)
     return True
@@ -291,7 +357,7 @@ def slot_point(item: dict, slot: str) -> tuple[float, float]:
     if list(item["inputs"]) in ([], [slot]):
         return item["x"], item["y"]
     dx, dy = offset(item, slot)
-    return _unit(item["x"] + dx), _unit(item["y"] + dy)
+    return place(item["x"] + dx, 0), place(item["y"] + dy, 1)
 
 
 def dial_angle(index: int, positions: int) -> float:

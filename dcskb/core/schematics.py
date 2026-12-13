@@ -94,15 +94,34 @@ def warthog_throttle(draw: ImageDraw.ImageDraw, line, fill) -> dict:
 
 
 def custom_panel(panel: dict, names: dict, line=(90, 100, 110), fill=(210, 214, 218),
-                 text=(20, 24, 28), drawing: list | None = None) -> tuple[Image.Image, dict]:
-    """Draw a user-designed button box: its drawing, or just its control positions."""
+                 text=(20, 24, 28), drawing: list | None = None,
+                 sides=None) -> tuple[Image.Image, dict]:
+    """Draw a user-designed button box: its drawing, or just its control positions.
+
+    ``sides`` are shown around the front; by default those with something on them.
+    """
     from .render import font
 
-    drawing = drawing or panel_drawing.from_panel(panel)
-    image = Image.new("RGBA", SIZE, (255, 255, 255, 0))
+    original = drawing = drawing or panel_drawing.from_panel(panel)
+    sides = panel_drawing.sides(drawing) if sides is None else set(sides)
+    area = panel_drawing.sheet(sides)
+    left, top = -area[0], -area[1]
+    image = Image.new("RGBA", area[2:], (255, 255, 255, 0))
     draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle((8, 8, SIZE[0] - 8, SIZE[1] - 8), 36, fill=fill, outline=line, width=5)
     face = font(24)
+    right, bottom = left + SIZE[0], top + SIZE[1]
+    strips = {"top": (left + 8, 8, right - 8, top + 4),
+              "bottom": (left + 8, bottom - 4, right - 8, area[3] - 8),
+              "left": (8, top + 8, left + 4, bottom - 8),
+              "right": (right - 4, top + 8, area[2] - 8, bottom - 8)}
+    for side in panel_drawing.SIDES:
+        if side in sides:
+            x0, y0, x1, y1 = strips[side]
+            draw.rounded_rectangle((x0, y0, x1, y1), 18, fill=fill, outline=line, width=3)
+            draw.text((x0 + 14, y0 + 10), side.upper(), font=font(20), fill=line)
+    draw.rounded_rectangle((left + 8, top + 8, right - 8, bottom - 8), 36, fill=fill,
+                           outline=line, width=5)
+    drawing = [panel_drawing.shifted(item, area) for item in drawing]
     shapes = [o for o in drawing if o["type"] in panel_drawing.SHAPE_TYPES]
     for item in shapes:                                  # plain shapes lie underneath
         _shape(draw, item, line, _on(item.get("fill"), text), face)
@@ -112,8 +131,11 @@ def custom_panel(panel: dict, names: dict, line=(90, 100, 110), fill=(210, 214, 
             left, _, right, bottom = panel_drawing.box(item)
             under = _fill_at(shapes, (left + right) / 2, bottom + 22)
             _control(draw, item, names, line, fill, _on(under, text), face)
-    spots = {k: (x, y) for k, (x, y, _) in panel_drawing.spots(drawing).items()}
-    spots.update({k: (x, y) for k, (x, y, _) in panel.items() if k not in spots})
+    # Callouts are fractions of the whole picture.
+    marked = {k: (x, y) for k, (x, y, _) in panel.items()}
+    marked.update({k: (x, y) for k, (x, y, _) in panel_drawing.spots(original).items()})
+    spots = {k: ((x * SIZE[0] - area[0]) / area[2], (y * SIZE[1] - area[1]) / area[3])
+             for k, (x, y) in marked.items()}
     return image, spots
 
 

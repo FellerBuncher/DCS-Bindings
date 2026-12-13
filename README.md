@@ -155,6 +155,10 @@ reshape, double-click a line to add one, or use **Cut corner**; a square, rectan
 points with **Edit points** or a double click in *Select / move*. **Show grid** draws guide lines
 that are not printed.
 
+**Top, bottom and sides** unfolds the box around its front, for controls you cannot see head-on.
+Place and draw there as on the front, or drag things across. Sides that have something on them
+appear on the kneeboard pages too.
+
 **Export**
 and **Import** share a box as one `.dcsbox` file. Whoever imports it can edit
 everything, or press **Remap all controls** to keep the drawing and names and press each control on

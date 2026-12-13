@@ -946,7 +946,7 @@ def test_panel_drawing_inputs_follow_their_object():
             "inputs": {"press": "JOY_BTN4"}}]
     cleaned = panel.clean(bad)
     assert [o["inputs"] for o in cleaned] == [{}, {"press": "JOY_BTN4"}, {}]
-    assert (cleaned[0]["x"], cleaned[0]["y"], cleaned[0]["text"]) == (1.0, 0.0, "")
+    assert (cleaned[0]["x"], cleaned[0]["y"], cleaned[0]["text"]) == (1.2444, -0.22, "")  # kept on the box
 
 
 def test_drawn_box_is_saved_shared_and_rendered(tmp_path):
@@ -1179,8 +1179,8 @@ def test_free_shapes_and_lines():
 
     line = panel.make_path("line", [(0.1, 0.8), (0.9, 0.8)], fill="#2470c2")
     assert line["h"] == 0 and "fill" not in line and not panel.cut_corner(line, 0)
-    panel.reshape(line, 0.9, 0.5, line["w"], line["h"])          # pushed off: stays on the panel
-    assert line["points"] == [[0.2, 0.5], [1.0, 0.5]]
+    panel.reshape(line, 0.9, 0.5, line["w"], line["h"])          # pushed off: stays on the box
+    assert line["points"] == [[0.4444, 0.5], [1.2444, 0.5]]      # up to the edge of the right side
 
     for kind, count in (("rect", 4), ("circle", 16)):
         turned = panel.to_path(panel.make(kind, 0.5, 0.5, 0.4, 0.2))
@@ -1199,3 +1199,24 @@ def test_free_shapes_and_lines():
     drawn, _ = schematics.custom_panel({}, {}, drawing=[{**shape, "text": "A"},
                                                         {**line, "text": "B"}])
     assert plain.tobytes() != drawn.tobytes()
+
+
+def test_top_bottom_and_sides():
+    front = panel.make("button", 0.5, 0.5)
+    top, left = panel.make("button", 0.5, -0.1), panel.make("button", -0.1, 0.5)
+    assert [panel.face(o) for o in (front, top, left)] == ["", "top", "left"]
+    assert panel.sides([front]) == set() and panel.sides([front, top, left]) == {"top", "left"}
+    assert panel.make("button", -9, 9)["x"] == round(-220 / 900, 4)
+    assert panel.sheet(set()) == (0, 0, 900, 1000)
+    assert panel.sheet(panel.SIDES) == (-220, -220, 1340, 1440)
+    x, y = panel.clamp(-0.2, -0.05, panel.sheet(panel.SIDES))
+    assert x == -0.2 and y == 0                                  # out of the empty corner
+    top["inputs"], front["inputs"] = {"press": "JOY_BTN1"}, {"press": "JOY_BTN2"}
+    drawing = [front, top]
+    assert panel.clean(drawing) == drawing
+    image, spots = schematics.custom_panel(panel.spots(drawing), {}, drawing=drawing)
+    assert image.size == (900, 1220)
+    assert spots["JOY_BTN1"] == pytest.approx((0.5, 120 / 1220), abs=1e-3)
+    assert spots["JOY_BTN2"] == pytest.approx((0.5, 720 / 1220), abs=1e-3)
+    plain, _ = schematics.custom_panel({}, {}, drawing=[front])
+    assert plain.size == (900, 1000)                             # a flat box looks as before
