@@ -1,10 +1,11 @@
 # Changelog
 
-## Unreleased
+## 1.3.0 - 2026-12-13
 
 - DCS-ButtonBox: **Box sizes…** draws a box from width, length and height, with a choice of
-  edges. Single sides can be left out, and the whole box can have a colour. Drag a side's edge to change its height, locked to the same on all sides if wanted.
-  Version 1.2.0 shows such a box with the standard sizes.
+  edges. Drag a side's edge to change its height, locked to the same on all sides if wanted.
+- DCS-ButtonBox: single sides can be left out, and the whole box can have a colour.
+- Version 1.2.0 and older show such a box with the standard sizes and no colour.
 
 ## 1.2.0 - 2026-12-13
 
