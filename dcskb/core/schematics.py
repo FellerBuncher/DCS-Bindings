@@ -109,6 +109,13 @@ def custom_panel(panel: dict, names: dict, line=(90, 100, 110), fill=(210, 214, 
     sides = panel_drawing.sides(drawing, box) if sides is None else set(sides)
     sides = sides - set(box["hidden"])
     area = panel_drawing.sheet(sides, box)
+    # The faces take the box's colour; on a dark one, lines and lettering turn light.
+    body, surface, ink = box["colour"], fill, line      # ink: marks on a control's own face
+    if body:
+        surface = body
+        text = _on(body, text)
+        if text == (255, 255, 255):
+            line = (205, 210, 216)
     left, top = -area[0], -area[1]
     image = Image.new("RGBA", area[2:], (255, 255, 255, 0))
     draw = ImageDraw.Draw(image)
@@ -126,9 +133,9 @@ def custom_panel(panel: dict, names: dict, line=(90, 100, 110), fill=(210, 214, 
         if side in sides:
             x0, y0, x1, y1 = strips[side]
             draw.rounded_rectangle((x0, y0, x1, y1), min(round_side, (x1 - x0) / 2, (y1 - y0) / 2),
-                                   fill=fill, outline=line, width=3)
+                                   fill=surface, outline=line, width=3)
             draw.text((x0 + 14, y0 + 10), side.upper(), font=font(round(20 * zoom)), fill=line)
-    draw.rounded_rectangle((left + 8, top + 8, right - 8, bottom - 8), round_front, fill=fill,
+    draw.rounded_rectangle((left + 8, top + 8, right - 8, bottom - 8), round_front, fill=surface,
                            outline=line, width=5)
     drawing = [panel_drawing.shifted(item, area) for item in drawing]
     shapes = [o for o in drawing if o["type"] in panel_drawing.SHAPE_TYPES]
@@ -139,7 +146,7 @@ def custom_panel(panel: dict, names: dict, line=(90, 100, 110), fill=(210, 214, 
             # A caption on a filled shape must stay readable.
             left, _, right, bottom = panel_drawing.box(item)
             under = _fill_at(shapes, (left + right) / 2, bottom + 22)
-            _control(draw, item, names, line, fill, _on(under, text), face)
+            _control(draw, item, names, line, fill, _on(under, text), face, ink)
     # Callouts are fractions of the whole picture.
     marked = {k: (x, y) for k, (x, y, _) in panel.items()}
     marked.update({k: (x, y) for k, (x, y, _) in panel_drawing.spots(original).items()})
@@ -198,7 +205,7 @@ def _shape(draw, item: dict, line, text, face) -> None:
         draw.text(caption, fit(item["text"], face, width), font=face, fill=text, anchor="mm")
 
 
-def _control(draw, item: dict, names: dict, line, fill, text, face) -> None:
+def _control(draw, item: dict, names: dict, line, fill, text, face, ink) -> None:
     from .render import fit, font
 
     left, top, right, bottom = panel_drawing.box(item)
@@ -207,7 +214,7 @@ def _control(draw, item: dict, names: dict, line, fill, text, face) -> None:
     kind = item["type"]
     colour = item.get("colour")
     body, part = colour or fill, colour or line      # cap or face; lever or handle
-    mark = _on(colour, line)                         # pointer drawn on the body
+    mark = _on(colour, ink)                          # pointer drawn on the body
     if kind == "button":
         draw.ellipse((left, top, right, bottom), fill=body, outline=line, width=5)
         draw.ellipse((left + w * .18, top + h * .18, right - w * .18, bottom - h * .18),

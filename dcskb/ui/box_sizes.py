@@ -2,13 +2,50 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QGridLayout, QHBoxLayout, QLabel,
-                               QSpinBox, QVBoxLayout)
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDialog, QGridLayout,
+                               QHBoxLayout, QLabel, QSpinBox, QVBoxLayout)
 
 from ..core import panel, schematics
 from .common import button, hint, pixmap
 
 PREVIEW = 360
+CUSTOM = "custom"
+
+
+class ColourBox(QComboBox):
+    """The standard colours and one of the player's own, for the whole box."""
+
+    def __init__(self, changed):
+        super().__init__()
+        self._changed, self._value = changed, ""
+        self.setMinimumWidth(130)
+        self.addItem("Standard", "")
+        for name, value in panel.COLOURS:
+            self._add(self.count(), name, value)
+        self.addItem("Custom…", CUSTOM)
+        self.activated.connect(lambda _: self._picked())
+
+    def _add(self, row: int, text: str, value: str):
+        self.insertItem(row, text, value)
+        self.setItemData(row, QColor(value), Qt.DecorationRole)
+
+    def value(self) -> str:
+        return self._value
+
+    def set_value(self, value: str | None):
+        self._value = value or ""
+        if self.findData(self._value) < 0:
+            self._add(self.count() - 1, self._value, self._value)
+        self.setCurrentIndex(self.findData(self._value))
+
+    def _picked(self):
+        value = self.currentData()
+        if value == CUSTOM:
+            picked = QColorDialog.getColor(parent=self, title="Colour of the box")
+            value = picked.name() if picked.isValid() else self._value
+        self.set_value(value)
+        self._changed(self._value)
 
 
 class BoxSizeDialog(QDialog):
@@ -67,7 +104,11 @@ class BoxSizeDialog(QDialog):
         self.corners.setCurrentIndex(2 if box["corner"] is None else box["corner"])
         self.corners.currentIndexChanged.connect(lambda _: self._preview())
         form.addWidget(self.corners, 8, 1)
-        form.setRowStretch(10, 1)
+        form.addWidget(QLabel("Colour"), 10, 0)
+        self.colour = ColourBox(lambda _: self._preview())
+        self.colour.set_value(box["colour"])
+        form.addWidget(self.colour, 10, 1)
+        form.setRowStretch(11, 1)
 
         self.preview = QLabel()
         self.preview.setFixedSize(PREVIEW, PREVIEW)
@@ -98,7 +139,8 @@ class BoxSizeDialog(QDialog):
                    for side, spin in self.heights.items()}
         return panel.box_from_mm({"width": self.width_.value(), "length": self.length.value(),
                                   **heights}, self.corners.currentData(),
-                                 [s for s, check in self.shown.items() if not check.isChecked()])
+                                 [s for s, check in self.shown.items() if not check.isChecked()],
+                                 self.colour.value())
 
     def _preview(self):
         if not hasattr(self, "preview"):

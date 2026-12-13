@@ -1276,3 +1276,15 @@ def test_sides_can_be_left_out():
     assert panel.box_of(cleaned)["hidden"] == ["bottom"]
     mm = dict.fromkeys(("width", "length", *panel.SIDES), 100)
     assert panel.box_from_mm(mm, 0, ["right"])["hidden"] == ["right"]
+
+
+def test_box_colour():
+    box = {**panel.default_box(), "colour": "#22262a"}
+    drawing = panel.with_box(box, [panel.make("button", 0.5, 0.5, text="Fire")])
+    assert panel.clean(drawing) == drawing and panel.box_of(drawing)["colour"] == "#22262a"
+    image, _ = schematics.custom_panel({}, {}, drawing=drawing, sides=panel.SIDES)
+    assert image.getpixel((300, 300))[:3] == (34, 38, 42)        # the front
+    assert image.getpixel((600, 100))[:3] == (34, 38, 42)        # and the top
+    assert panel.box_of([{"type": "box", "colour": "red"}])["colour"] is None
+    mm = dict.fromkeys(("width", "length", *panel.SIDES), 100)
+    assert panel.box_from_mm(mm, 0, colour="#2470c2")["colour"] == "#2470c2"

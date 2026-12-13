@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 
 from PIL import Image, ImageDraw
 
+from . import panel
 from .naming import key_label, key_sort
 from .render import HEIGHT, MARGIN, THEMES, WIDTH, PageSet, Row, fit, font, wrap
 
@@ -123,7 +124,9 @@ def _stack(items: list, top: int, bottom: int) -> list[tuple[float, object]]:
     return [(y, item[2]) for y, item in zip(positions, items)]
 
 
-def _arrow(draw, start, end, colour):
+def _arrow(draw, start, end, colour, halo=None):
+    if halo:                                     # keeps the line visible across a coloured box
+        draw.line((start, end), fill=halo, width=9)
     draw.line((start, end), fill=colour, width=3)
     angle = math.atan2(end[1] - start[1], end[0] - start[0])
     head = [end]
@@ -191,6 +194,8 @@ def render_guide(spec: PageSet, views: list[tuple[Image.Image, dict]], style: st
     others = [f"{names[r.key]}: {' / '.join(_plain(r))}"
               for r in rows if r.key not in placed and _plain(r)]
 
+    halo = PAPER[style] if panel.box_of(spec.drawing)["colour"] else None
+
     pages: list = []
     for number, (drawing, points) in enumerate(views):
         # Show each switch on the first drawing that has it.
@@ -247,7 +252,7 @@ def render_guide(spec: PageSet, views: list[tuple[Image.Image, dict]], style: st
                     inner = edge - COLUMN if right_side else edge + COLUMN
                     draw.line((min(edge, inner), rule, max(edge, inner), rule), fill=ink, width=2)
                     target = (x0 + label.point[0] * size[0], y0 + label.point[1] * size[1])
-                    _arrow(draw, (inner, rule), target, ink)
+                    _arrow(draw, (inner, rule), target, ink, halo)
             pages.append([page, draw, used_bottom])
 
     # Modifier combinations (red) and controls that are not marked on a drawing.

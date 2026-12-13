@@ -25,7 +25,7 @@ from ..core.livepad import AXIS_KEYS, ControllerReader, PressDetector
 from ..core.models import Device
 from ..core.naming import key_label, key_sort
 from ..core.service import KneeboardService
-from .box_sizes import BoxSizeDialog
+from .box_sizes import BoxSizeDialog, ColourBox
 from .common import button, hint, pixmap
 from .panel_board import GRID, SELECT, Board
 from .theme import colour, stylesheet
@@ -191,6 +191,10 @@ class ButtonBoxTool(QMainWindow):
         options.addSpacing(14)
         faces_row = QHBoxLayout()                # the box itself: sizes and sides
         faces_row.addWidget(button("Box sizes…", self.edit_sizes))
+        faces_row.addSpacing(14)
+        faces_row.addWidget(QLabel("Box colour"))
+        self.box_colour = ColourBox(self.colour_box)
+        faces_row.addWidget(self.box_colour)
         faces_row.addSpacing(14)
         self.faces = QCheckBox("Top, bottom and sides")
         self.faces.setToolTip("Show the box unfolded, to place what is not on the front")
@@ -743,6 +747,15 @@ class ButtonBoxTool(QMainWindow):
             check.blockSignals(True)
             check.setChecked(on)
             check.blockSignals(False)
+        self.box_colour.set_value(self.box["colour"])
+
+    def colour_box(self, value: str):
+        if value == (self.box["colour"] or ""):
+            return
+        self.cancel()
+        self._remember()
+        self.box = {**self.box, "colour": value or None}
+        self._changed()
 
     def show_side(self, side: str, on: bool):
         if on == (side not in self.box["hidden"]):
@@ -1298,6 +1311,7 @@ class ButtonBoxTool(QMainWindow):
         self.drawn_button.setEnabled(self.photo is not None)
         self.faces.setEnabled(self.photo is None)
         self.lock.setEnabled(self.photo is None)
+        self.box_colour.setEnabled(self.photo is None)
         for check in self.side_checks.values():
             check.setEnabled(self.photo is None and self.faces.isChecked())
         for choice in self.tool_group.buttons():        # no drawing on top of a photo

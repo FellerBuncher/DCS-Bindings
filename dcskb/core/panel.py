@@ -98,7 +98,8 @@ def _spot(x, y) -> list[float]:
 def default_box() -> dict:
     """Front and depths in drawing pixels; ``mm`` is what the player typed in, if anything."""
     return {"width": SIZE[0], "height": SIZE[1], "depth": dict.fromkeys(SIDES, DEPTH),
-            "corner": None, "mm": None, "hidden": []}
+            "corner": None, "mm": None, "hidden": [],
+            "colour": None}
 
 
 def deepest(side: str) -> int:
@@ -123,6 +124,8 @@ def _read_box(entry: dict) -> dict:
             isinstance(mm.get(n), (int, float)) and 0 < mm[n] <= 5000
             for n in ("width", "length", *SIDES)):
         box["mm"] = {n: mm[n] for n in ("width", "length", *SIDES)}
+    colour = entry.get("colour")
+    box["colour"] = colour if isinstance(colour, str) and _COLOUR.fullmatch(colour) else None
     hidden = entry.get("hidden")
     box["hidden"] = [s for s in SIDES if isinstance(hidden, list) and s in hidden]
     return box
@@ -147,7 +150,7 @@ def with_box(box: dict, objects: list[dict]) -> list[dict]:
              "hidden": list(box["hidden"])}, *objects]
 
 
-def box_from_mm(mm: dict, corner: int | None, hidden=()) -> dict:
+def box_from_mm(mm: dict, corner: int | None, hidden=(), colour: str | None = None) -> dict:
     """A box from real measurements: ``width``, ``length`` and the height of each side."""
     scale = min(SIZE[0] / mm["width"], SIZE[1] / mm["length"],
                 SIZE[0] / max(mm["left"], mm["right"]), SIZE[1] / max(mm["top"], mm["bottom"]))
@@ -158,7 +161,7 @@ def box_from_mm(mm: dict, corner: int | None, hidden=()) -> dict:
     return {"width": pixels(mm["width"], MIN_FRONT, SIZE[0]),
             "height": pixels(mm["length"], MIN_FRONT, SIZE[1]),
             "depth": {side: pixels(mm[side], MIN_DEPTH, deepest(side)) for side in SIDES},
-            "corner": corner, "mm": dict(mm), "hidden": [s for s in SIDES if s in hidden]}
+            "corner": corner, "mm": dict(mm), "hidden": [s for s in SIDES if s in hidden], "colour": colour or None}
 
 
 def mm_of(box: dict) -> dict:
