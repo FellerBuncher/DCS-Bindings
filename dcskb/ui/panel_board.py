@@ -34,6 +34,7 @@ class Board(QWidget):
     point_dragged = Signal(int, int, float, float)       # object, point, x, y
     insert_requested = Signal(int, int, float, float)    # object, edge, x, y
     convert_requested = Signal(int)                      # square etc. -> points
+    depth_dragged = Signal(str, int)                     # side, how deep in drawing pixels
 
     def __init__(self):
         super().__init__()
@@ -49,6 +50,8 @@ class Board(QWidget):
         self.snap = True
         self.grid = False                        # guide lines, never printed
         self.sheet = (0, 0, *panel.SIZE)         # what the background shows, in front pixels
+        self.front = panel.SIZE                  # size of the front face in it
+        self.depths: dict = {}                   # side -> depth, for the sides shown
         self.vertex = -1                         # selected point of the selected path
         self.draft: list[tuple] = []             # points of the path being drawn
         self.hover: tuple | None = None
@@ -99,7 +102,7 @@ class Board(QWidget):
             side = max(abs(dx), abs(dy))
             dx, dy = math.copysign(side, dx), math.copysign(side, dy)
         return panel.clamp(*(v + d / size for v, d, size in zip(last, (dx, dy), panel.SIZE)),
-                           self.sheet)
+                           self.sheet, self.front)
 
     def _near(self, spot, position, reach: int = 10) -> bool:
         delta = self.centre(spot) - position
@@ -155,7 +158,7 @@ class Board(QWidget):
         x, y, width, height = self.sheet
         return panel.clamp((x + (position.x() - area.x()) / area.width() * width) / panel.SIZE[0],
                            (y + (position.y() - area.y()) / area.height() * height) / panel.SIZE[1],
-                           self.sheet)
+                           self.sheet, self.front)
 
     def _across(self, pixels: float) -> float:
         """A distance on screen as a fraction of the front's width."""
@@ -168,7 +171,7 @@ class Board(QWidget):
         if not (self.snap and self.drawing_enabled):
             return spot
         return panel.clamp(*(round(v * size / GRID) * GRID / size
-                             for v, size in zip(spot, panel.SIZE)), self.sheet)
+                             for v, size in zip(spot, panel.SIZE)), self.sheet, self.front)
 
     # -- painting ----------------------------------------------------------------
     def paintEvent(self, event):
@@ -217,6 +220,10 @@ class Board(QWidget):
             painter.drawEllipse(centre, radius, radius)
             painter.drawText(QRectF(centre.x() - 20, centre.y() - 10, 40, 20),
                              Qt.AlignCenter, badge_text(key))
+        for side, handle in self._depth_handles():
+            painter.setPen(QPen(QColor("white"), 1))
+            painter.setBrush(QColor("#1668a8"))
+            painter.drawRoundedRect(handle, 3, 3)
         if self._band:
             painter.setBrush(Qt.NoBrush)
             painter.setPen(QPen(QColor("#1668a8"), 2, Qt.DashLine))
@@ -236,7 +243,7 @@ class Board(QWidget):
     def _paint_grid(self, painter):
         area, (x0, y0, width, height) = self.area(), self.sheet
         painter.save()                           # not over the empty corners between sides
-        across, down = (panel.SIZE[0], 0, x0, width), (panel.SIZE[1], 1, y0, height)
+        across, down = (self.front[0], 0, x0, width), (self.front[1], 1, y0, height)
         faces = QRegion()
         for size, axis, start, total in (across, down):
             span = area.height() if axis else area.width()
@@ -254,6 +261,25 @@ class Board(QWidget):
             y = area.y() + (number * GRID - y0) / height * area.height()
             painter.drawLine(QPointF(area.x(), y), QPointF(area.right(), y))
         painter.restore()
+
+    def _depth_handles(self) -> list[tuple[str, QRectF]]:
+        """A grip on the outer edge of every side shown, to make it deeper or shallower."""
+        if not self.drawing_enabled or self.draft or not self.depths:
+            return []
+        width, height = (v / size for v, size in zip(self.front, panel.SIZE))
+        result = []
+        for side, deep in self.depths.items():
+            upright = side in ("left", "right")
+            spot = (-deep / panel.SIZE[0], height / 2) if side == "left" else \
+                (width + deep / panel.SIZE[0], height / 2) if side == "right" else \
+                (width / 2, -deep / panel.SIZE[1]) if side == "top" else \
+                (width / 2, height + deep / panel.SIZE[1])
+            centre = self.centre(spot)
+            x = min(self.width() - 5, max(5, centre.x()))
+            y = min(self.height() - 5, max(5, centre.y()))
+            w, h = (9, 36) if upright else (36, 9)
+            result.append((side, QRectF(x - w / 2, y - h / 2, w, h)))
+        return result
 
     @staticmethod
     def _handle(box: QRectF, path: bool = False) -> QRectF:
@@ -305,6 +331,11 @@ class Board(QWidget):
             if self.area().contains(position):
                 self._draw_click(position, straight)
             return
+        for side, handle in self._depth_handles():
+            if handle.adjusted(-3, -3, 3, 3).contains(position):
+                scale = self.area().width() / self.sheet[2]
+                self._drag = ("depth", position, (side, self.depths[side], scale))
+                return
         if item := self._selected_path():
             for number, spot in reversed(list(enumerate(item["points"]))):
                 if self._near(spot, position):
@@ -396,6 +427,14 @@ class Board(QWidget):
         if kind == "draw":
             self._band = self._shape_rect(start, position)
             self.update()
+        elif kind == "depth":
+            side, deep, scale = detail
+            if first:
+                self.drag_started.emit()
+            delta = position - start
+            out = {"left": -delta.x(), "right": delta.x(), "top": -delta.y(),
+                   "bottom": delta.y()}[side]
+            self.depth_dragged.emit(side, int(deep + out / scale))
         elif kind == "point":
             if first:
                 self.drag_started.emit()
@@ -413,7 +452,7 @@ class Board(QWidget):
                 else (0, 0)
             left, top = self._snapped(panel.clamp(
                 origin["x"] - half[0] + self._across(delta.x()),
-                origin["y"] - half[1] + self._down(delta.y()), self.sheet))
+                origin["y"] - half[1] + self._down(delta.y()), self.sheet, self.front))
             x, y = left + half[0], top + half[1]
             self.geometry_changed.emit(index, x, y, origin["w"], origin["h"])
         else:

@@ -25,6 +25,7 @@ from ..core.livepad import AXIS_KEYS, ControllerReader, PressDetector
 from ..core.models import Device
 from ..core.naming import key_label, key_sort
 from ..core.service import KneeboardService
+from .box_sizes import BoxSizeDialog
 from .common import button, hint, pixmap
 from .panel_board import GRID, SELECT, Board
 from .theme import colour, stylesheet
@@ -188,17 +189,21 @@ class ButtonBoxTool(QMainWindow):
         self.grid.toggled.connect(self._grid_changed)
         options.addWidget(self.grid)
         options.addSpacing(14)
+        faces_row = QHBoxLayout()                # the box itself: sizes and sides
+        faces_row.addWidget(button("Box sizes…", self.edit_sizes))
+        faces_row.addSpacing(14)
         self.faces = QCheckBox("Top, bottom and sides")
         self.faces.setToolTip("Show the box unfolded, to place what is not on the front")
         self.faces.toggled.connect(lambda _: self._redraw())
-        options.addWidget(self.faces)
-        options.addSpacing(14)
-        self.full = QCheckBox("Faces as big as the front")
-        self.full.setToolTip("Top, bottom and sides get the size of the front, like a cube, "
-                             "instead of narrow strips")
-        self.full.toggled.connect(self._full_changed)
-        options.addWidget(self.full)
-        options.addSpacing(14)
+        faces_row.addWidget(self.faces)
+        faces_row.addSpacing(14)
+        self.lock = QCheckBox("Same height on all sides")
+        self.lock.setToolTip("Dragging the edge of one side sizes all four. The top and bottom "
+                             "always have the front's width, the sides its length.")
+        self.lock.setChecked(True)
+        self.lock.toggled.connect(self._lock_changed)
+        faces_row.addWidget(self.lock)
+        faces_row.addStretch()
         self.axes = QCheckBox("Detect knobs and sliders that move an axis")
         self.axes.setChecked(True)
         self.axes.toggled.connect(self._axes_changed)
@@ -213,6 +218,7 @@ class ButtonBoxTool(QMainWindow):
         self.banner.setAlignment(Qt.AlignCenter)
         self.banner.setMinimumHeight(52)
         layout.addWidget(self.banner)
+        layout.insertLayout(layout.indexOf(self.banner), faces_row)
 
         middle = QHBoxLayout()
         layout.addLayout(middle, 1)
@@ -230,6 +236,8 @@ class ButtonBoxTool(QMainWindow):
         self.board.point_dragged.connect(self.move_point)
         self.board.insert_requested.connect(self.insert_point)
         self.board.convert_requested.connect(self.edit_points)
+        self.board.drag_started.connect(self._note_origin)
+        self.board.depth_dragged.connect(self.drag_depth)
         self.board.grid = self.grid.isChecked()
         middle.addWidget(self.board, 3)
 
@@ -315,6 +323,9 @@ class ButtonBoxTool(QMainWindow):
         self.selected = -1
         self.slot = ""
         self.vertex = -1                         # selected point of a free shape or line
+        self.box = panel.default_box()           # sizes of the faces
+        self.side = "right"                      # the side last sized
+        self.origin: tuple | None = None         # objects and box when a drag began
         self.spot: tuple | None = None           # where the photo was clicked
         self.history: list = []
         self.typing = None                       # object whose label is being typed
@@ -356,7 +367,8 @@ class ButtonBoxTool(QMainWindow):
             if self.photo:
                 self.photo_points = {k: list(v) for k, v in saved.get(str(self.photo), {}).items()}
             if box.drawing:
-                self.objects = copy.deepcopy(box.drawing)
+                self.box = panel.box_of(box.drawing)
+                self.objects = copy.deepcopy(panel.objects_of(box.drawing))
             else:                                # saved by a version without drawing
                 marked = dict(box.panel)
                 for key, (x, y) in self.photo_points.items():
@@ -366,12 +378,8 @@ class ButtonBoxTool(QMainWindow):
                     item["text"] = self.names.get(next(iter(item["inputs"].values())), "")
         else:
             self.item_id = self.service.hardware.new_custom_id()
-        for box_, on in ((self.full, panel.full_faces(self.objects)),
-                         (self.faces, bool(panel.sides(self.objects))
-                          or panel.full_faces(self.objects))):
-            box_.blockSignals(True)
-            box_.setChecked(on)
-            box_.blockSignals(False)
+        self._show_box_state(bool(panel.sides(self.objects, self.box))
+                             or self.box != panel.default_box())
         self.name.setText(self.item.name if self.item else "")
         self.auto.setChecked(bool(self.item.match) if self.item else True)
         self.boxes.clear()
@@ -409,7 +417,7 @@ class ButtonBoxTool(QMainWindow):
     # -- undo ------------------------------------------------------------------
     def _remember(self):
         self.typing = None
-        state = copy.deepcopy((self.objects, self.names, self.photo_points))
+        state = copy.deepcopy((self.objects, self.names, self.photo_points, self.box))
         if not self.history or self.history[-1] != state:
             self.history = [*self.history, state][-UNDO_LIMIT:]
 
@@ -421,11 +429,8 @@ class ButtonBoxTool(QMainWindow):
         if not self.history:
             self._say("Nothing to undo.", "info")
             return
-        self.objects, self.names, self.photo_points = self.history.pop()
-        if self.objects:                         # the faces go back to their size too
-            self.full.blockSignals(True)
-            self.full.setChecked(panel.full_faces(self.objects))
-            self.full.blockSignals(False)
+        self.objects, self.names, self.photo_points, self.box = self.history.pop()
+        self._show_box_state(self.faces.isChecked())
         self.typing = None
         self.selected, self.slot, self.vertex = -1, "", -1
         self._changed()
@@ -719,23 +724,60 @@ class ButtonBoxTool(QMainWindow):
         except OSError:
             pass                                 # only the preference is lost
 
-    def _full_changed(self, on: bool):
+    # -- the box itself -------------------------------------------------------
+    def _show_box_state(self, faces: bool):
+        """Make the two checkboxes match the box, without acting on it."""
+        same = len(set(self.box["depth"].values())) == 1
+        for check, on in ((self.faces, faces), (self.lock, same)):
+            check.blockSignals(True)
+            check.setChecked(on)
+            check.blockSignals(False)
+
+    def set_box(self, new: dict):
+        """Change the sizes of the box; what is on it moves along."""
         self.cancel()
         self.board.cancel_draft()
-        if self.objects:
-            self._remember()
-            panel.resize_faces(self.objects, on)
-            self.dirty = True
-        if on and not self.faces.isChecked():
-            self.faces.blockSignals(True)
-            self.faces.setChecked(True)
-            self.faces.blockSignals(False)
-        self.vertex = -1
+        self._remember()
+        panel.refit(self.objects, self.box, new)
+        self.box, self.vertex = new, -1
+        self._show_box_state(True)
+        self._changed()
+
+    def edit_sizes(self):
+        if self.photo:
+            self._say("Sizes are for the drawn box; press 'Use drawn panel' first.", "info")
+            return
+        dialog = BoxSizeDialog(self, self.box)
+        if dialog.exec():
+            self.set_box(dialog.box())
+
+    def _note_origin(self):
+        self.origin = copy.deepcopy((self.objects, self.box))
+
+    def drag_depth(self, side: str, pixels: int):
+        if not self.origin:
+            return
+        if self.snap.isChecked():
+            pixels = round(pixels / GRID) * GRID
+        objects, box = copy.deepcopy(self.origin)
+        new = panel.set_depth(box, side, pixels, self.lock.isChecked())
+        panel.refit(objects, box, new)           # from the start, so nothing drifts
+        self.objects[:], self.box, self.side = objects, new, side
+        self.dirty = True
         self._update()
+        mm = new["mm"]
+        self._say(f"{side.title()} side: {mm[side]:g} mm high"
+                  f"{' (all sides)' if self.lock.isChecked() else ''}.", "ok")
+
+    def _lock_changed(self, on: bool):
+        depths = self.box["depth"]
+        if on and len(set(depths.values())) > 1:
+            self.set_box(panel.set_depth(self.box, self.side, depths[self.side], True))
 
     def _on_box(self, x: float, y: float) -> tuple[float, float]:
         """A position kept on the faces, whether they are shown or not."""
-        x, y = panel.clamp(x, y, panel.sheet(panel.SIDES, self.full.isChecked()))
+        x, y = panel.clamp(x, y, panel.sheet(panel.SIDES, self.box),
+                           (self.box["width"], self.box["height"]))
         return round(x, 4), round(y, 4)
 
     def click_photo(self, x: float, y: float):
@@ -994,7 +1036,7 @@ class ButtonBoxTool(QMainWindow):
         item = self.objects[index]
         values = [*self._on_box(x, y), panel.span(w, 0), panel.span(h, 1)]
         if item["type"] in panel.PATH_TYPES:
-            panel.reshape(item, *values)
+            panel.reshape(item, *values, area=panel.sheet(panel.SIDES, self.box))
         else:
             item.update(zip("xywh", values))
         self.dirty = True
@@ -1068,10 +1110,11 @@ class ButtonBoxTool(QMainWindow):
         twin["inputs"] = {}
         shift = item["w"] + 2 * GRID / panel.SIZE[0]
         right = item["x"] + shift
-        edge = 1 + panel.depth(0, self.full.isChecked()) / panel.SIZE[0]
+        edge = (self.box["width"] + self.box["depth"]["right"]) / panel.SIZE[0]
         across = round(right if right < edge else item["x"] - shift, 4)
         if twin["type"] in panel.PATH_TYPES:
-            panel.reshape(twin, across, twin["y"], twin["w"], twin["h"])
+            panel.reshape(twin, across, twin["y"], twin["w"], twin["h"],
+                          panel.sheet(panel.SIDES, self.box))
         else:
             twin["x"] = across
         self.objects.append(twin)
@@ -1144,8 +1187,8 @@ class ButtonBoxTool(QMainWindow):
                 continue
             counts[kind] = counts.get(kind, 0) + 1
             title = item["text"] or f"{panel.TYPE_NAMES[kind]} {counts[kind]}"
-            if panel.face(item):
-                title += f" ({panel.face(item)})"
+            if panel.face(item, self.box):
+                title += f" ({panel.face(item, self.box)})"
             for slot in panel.slots(item):
                 key = item["inputs"].get(slot, "")
                 row = self.table.rowCount()
@@ -1166,17 +1209,20 @@ class ButtonBoxTool(QMainWindow):
         self.table.blockSignals(False)
 
     def _redraw(self):
-        full = self.full.isChecked()
-        panel.mark_faces(self.objects, full)     # also what was just added
         if self.photo:
             self.board.background = QPixmap(str(self.photo))
-            self.board.sheet = (0, 0, *panel.SIZE)
+            self.board.sheet, self.board.front = (0, 0, *panel.SIZE), panel.SIZE
+            self.board.depths = {}
         else:
-            shown = set(panel.SIDES) if self.faces.isChecked() else panel.sides(self.objects)
+            shown = set(panel.SIDES) if self.faces.isChecked() \
+                else panel.sides(self.objects, self.box)
             image, _ = schematics.custom_panel(panel.spots(self.objects), self.names,
-                                               drawing=self.objects or [], sides=shown, full=full)
+                                               drawing=self.objects or [], sides=shown,
+                                               box=self.box)
             self.board.background = pixmap(image)
-            self.board.sheet = panel.sheet(shown, full)
+            self.board.sheet = panel.sheet(shown, self.box)
+            self.board.front = (self.box["width"], self.box["height"])
+            self.board.depths = {s: self.box["depth"][s] for s in panel.SIDES if s in shown}
         self.board.drawing_enabled = self.photo is None
         self.board.objects = self.objects
         self.board.points = dict(self.points())
@@ -1225,7 +1271,7 @@ class ButtonBoxTool(QMainWindow):
             self.manual.setCurrentIndex(max(0, self.manual.findData(self.current_key())))
         self.drawn_button.setEnabled(self.photo is not None)
         self.faces.setEnabled(self.photo is None)
-        self.full.setEnabled(self.photo is None)
+        self.lock.setEnabled(self.photo is None)
         for choice in self.tool_group.buttons():        # no drawing on top of a photo
             choice.setEnabled(not self.photo or choice.property("tool") not in panel.SHAPE_TYPES)
         names = self.reader.names if self.reader else {}
@@ -1281,7 +1327,8 @@ class ButtonBoxTool(QMainWindow):
         item = Item(self.item_id, self.name.text().strip(),
                     match=list(self.item.match) if self.item else [],
                     controls={k: v for k, v in self.names.items() if v},
-                    panel=panel.spots(self.objects), drawing=copy.deepcopy(self.objects))
+                    panel=panel.spots(self.objects),
+                    drawing=panel.with_box(self.box, copy.deepcopy(self.objects)))
         try:
             self.service.config.load()           # take over anything saved meanwhile
             self.service.save_box(item, self._device(), self.auto.isChecked(), self.photo,

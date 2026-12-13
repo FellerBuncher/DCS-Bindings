@@ -157,8 +157,11 @@ that are not printed.
 
 **Top, bottom and sides** unfolds the box around its front, for controls you cannot see head-on.
 Place and draw there as on the front, or drag things across. Sides that have something on them
-appear on the kneeboard pages too. **Faces as big as the front** gives them the size of the front,
-like a cube, instead of narrow strips.
+appear on the kneeboard pages too.
+**Box sizes…** draws the box from its width, length and height in mm, with sharp or rounded
+edges. The top and bottom always have the front's width and the sides its length; drag the grip on
+a side's outer edge to change its height, on all four at once while **Same height on all sides** is
+ticked.
 
 **Export**
 and **Import** share a box as one `.dcsbox` file. Whoever imports it can edit

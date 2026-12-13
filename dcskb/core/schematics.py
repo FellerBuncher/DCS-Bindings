@@ -95,25 +95,28 @@ def warthog_throttle(draw: ImageDraw.ImageDraw, line, fill) -> dict:
 
 def custom_panel(panel: dict, names: dict, line=(90, 100, 110), fill=(210, 214, 218),
                  text=(20, 24, 28), drawing: list | None = None,
-                 sides=None, full=None) -> tuple[Image.Image, dict]:
+                 sides=None, box=None) -> tuple[Image.Image, dict]:
     """Draw a user-designed button box: its drawing, or just its control positions.
 
-    ``sides`` are shown around the front; by default those with something on them. ``full``
-    makes them as big as the front; by default as the drawing says.
+    ``sides`` are shown around the front; by default those with something on them. ``box``
+    gives the sizes of the faces; by default as the drawing says.
     """
     from .render import font
 
     original = drawing = drawing or panel_drawing.from_panel(panel)
-    sides = panel_drawing.sides(drawing) if sides is None else set(sides)
-    full = panel_drawing.full_faces(drawing) if full is None else full
-    area = panel_drawing.sheet(sides, full)
+    box = box or panel_drawing.box_of(drawing)
+    drawing = panel_drawing.objects_of(drawing)
+    sides = panel_drawing.sides(drawing, box) if sides is None else set(sides)
+    area = panel_drawing.sheet(sides, box)
     left, top = -area[0], -area[1]
     image = Image.new("RGBA", area[2:], (255, 255, 255, 0))
     draw = ImageDraw.Draw(image)
     # A picture with big faces is shrunk further on the page: write larger.
     zoom = max(1.0, area[2] / 1340, area[3] / 1440)
     face = font(round(24 * zoom))
-    right, bottom = left + SIZE[0], top + SIZE[1]
+    right, bottom = left + box["width"], top + box["height"]
+    corner = None if box["corner"] is None else panel_drawing.CORNERS[box["corner"]]
+    round_front, round_side = (36, 18) if corner is None else (corner, corner)
     strips = {"top": (left + 8, 8, right - 8, top + 4),
               "bottom": (left + 8, bottom - 4, right - 8, area[3] - 8),
               "left": (8, top + 8, left + 4, bottom - 8),
@@ -121,9 +124,10 @@ def custom_panel(panel: dict, names: dict, line=(90, 100, 110), fill=(210, 214, 
     for side in panel_drawing.SIDES:
         if side in sides:
             x0, y0, x1, y1 = strips[side]
-            draw.rounded_rectangle((x0, y0, x1, y1), 18, fill=fill, outline=line, width=3)
+            draw.rounded_rectangle((x0, y0, x1, y1), min(round_side, (x1 - x0) / 2, (y1 - y0) / 2),
+                                   fill=fill, outline=line, width=3)
             draw.text((x0 + 14, y0 + 10), side.upper(), font=font(round(20 * zoom)), fill=line)
-    draw.rounded_rectangle((left + 8, top + 8, right - 8, bottom - 8), 36, fill=fill,
+    draw.rounded_rectangle((left + 8, top + 8, right - 8, bottom - 8), round_front, fill=fill,
                            outline=line, width=5)
     drawing = [panel_drawing.shifted(item, area) for item in drawing]
     shapes = [o for o in drawing if o["type"] in panel_drawing.SHAPE_TYPES]

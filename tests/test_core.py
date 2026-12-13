@@ -1222,24 +1222,41 @@ def test_top_bottom_and_sides():
     assert plain.size == (900, 1000)                             # a flat box looks as before
 
 
-def test_faces_as_big_as_the_front():
-    middle_of_top = panel.make("button", 0.5, -0.11)
-    plate = panel.make("rect", -0.12, 0.5, 0.2, 0.3)             # on the left strip
-    line = panel.make_path("line", [(1.05, 0.2), (1.05, 0.6)])   # on the right strip
-    drawing = [middle_of_top, plate, line]
-    panel.resize_faces(drawing, True)
-    assert panel.full_faces(drawing) and all(o["full"] for o in drawing)
-    assert middle_of_top["y"] == pytest.approx(-0.5, abs=1e-3)   # still in the middle
-    assert [panel.face(o) for o in drawing] == ["top", "left", "right"]
-    assert panel.sheet(panel.SIDES, True) == (-900, -1000, 2700, 3000)
-    assert panel.clean(drawing) == drawing
-    image, _ = schematics.custom_panel({}, {}, drawing=drawing)
-    assert image.size == (2700, 2000)
-    panel.resize_faces(drawing, False)
-    assert not panel.full_faces(drawing)
-    assert middle_of_top["y"] == pytest.approx(-0.11, abs=1e-3)
-    big = panel.make("square", 0.5, -0.5, 0.8, 0.72)
-    big["full"] = True
-    panel.resize_faces([big], False)                             # shrunk into the strip
-    assert big["h"] * 1000 == pytest.approx(220, abs=1) and big["w"] * 900 == pytest.approx(220, abs=1)
-    assert -0.22 <= big["y"] - big["h"] / 2 and big["y"] + big["h"] / 2 <= 0.001
+def test_box_sizes():
+    mm = {"width": 200, "length": 150, "top": 60, "bottom": 60, "left": 60, "right": 60}
+    box = panel.box_from_mm(mm, 2)
+    assert (box["width"], box["height"]) == (900, 680)           # same shape, on the grid
+    assert set(box["depth"].values()) == {280}
+    assert panel.sheet(panel.SIDES, box) == (-280, -280, 1460, 1240)
+
+    plain = panel.default_box()
+    on_top, front = panel.make("button", 0.5, -0.11), panel.make("button", 0.5, 0.5)
+    on_right = panel.make("rect", (900 + 110) / 900, 0.5, 100 / 900, 0.5)
+    drawing = [on_top, front, on_right]
+    panel.refit(drawing, plain, box)
+    assert [panel.face(o, box) for o in drawing] == ["top", "", "right"]
+    assert front["y"] == pytest.approx(0.34) and front["w"] == 0.1       # controls keep their size
+    assert on_top["y"] == pytest.approx(-0.14)                   # still in the middle of the top
+    assert on_right["h"] == pytest.approx(0.34)                  # as long, relative to the front
+    assert panel.sides(drawing, box) == {"top", "right"}
+
+    stored = panel.with_box(box, drawing)
+    assert stored[0]["type"] == "box" and panel.clean(stored) == stored
+    assert panel.box_of(panel.clean(stored)) == box
+    assert panel.with_box(plain, drawing) == drawing             # nothing extra for a plain box
+    image, _ = schematics.custom_panel({}, {}, drawing=stored)
+    assert image.size == (900 + 280, 680 + 280)
+
+    deeper = panel.set_depth(box, "top", 300, every=True)
+    assert set(deeper["depth"].values()) == {300} and len(set(deeper["mm"].values()) - {200, 150}) == 1
+    one = panel.set_depth(box, "top", 9999, every=False)
+    assert one["depth"]["top"] == 1000 and one["depth"]["left"] == 280
+
+    odd = [{"type": "box", "width": "x", "height": 5, "depth": {"top": True}, "corner": 9,
+            "mm": {"width": -1}}]
+    read = panel.box_of(odd)
+    assert (read["width"], read["height"], read["depth"]["top"], read["corner"], read["mm"]) == \
+        (900, 100, 220, None, None)
+    marked = [{**front, "full": True}]                          # from an unreleased build
+    assert panel.box_of(panel.clean(marked))["depth"] == {"top": 1000, "bottom": 1000,
+                                                          "left": 900, "right": 900}

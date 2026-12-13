@@ -3,7 +3,8 @@
 An object is ``{"type", "x", "y", "w", "h", "text", "inputs": {slot: DCS key}}``. ``x``/``y``
 are the centre and ``w``/``h`` the size, all as a fraction of the front of the box. The top,
 bottom and sides are drawn unfolded around the front, so a spot there lies below 0 or above 1.
-They are narrow strips, or as big as the front when the objects say ``full``. Squares and
+The size of the front and how deep each side is can be set per box, in an entry of type
+"box" (see ``box_of``); without one the front fills the panel and the sides are narrow. Squares and
 rectangles also have ``corner`` (how round) and dials ``positions``. Any object may have a
 ``colour``, and a closed shape a ``fill`` ("#rrggbb"; absent means the standard look). Free
 shapes ("poly") and lines also have ``points``, from which ``x``/``y``/``w``/``h`` follow, and may
@@ -17,7 +18,9 @@ import math
 import re
 
 SIZE = (900, 1000)                       # front panel, in drawing pixels
-DEPTH = 220                              # of the top, bottom and sides
+DEPTH = 220                              # of the top, bottom and sides, unless set
+MIN_DEPTH = 40
+MIN_FRONT = 100
 SIDES = ("top", "bottom", "left", "right")
 PATH_TYPES = ("poly", "line")              # drawn point by point
 SHAPE_TYPES = ("square", "rect", "circle") + PATH_TYPES
@@ -88,92 +91,168 @@ def span(value, axis: int) -> float:
     return _within(value, 0.0, 3.0)
 
 
-def depth(axis: int, full: bool) -> int:
-    """How far the faces reach from the front: across for the sides, down for top and bottom."""
-    return SIZE[axis] if full else DEPTH
-
-
-def full_faces(drawing: list[dict]) -> bool:
-    return any(item.get("full") for item in drawing)
-
-
-def mark_faces(drawing: list[dict], full: bool) -> None:
-    for item in drawing:
-        if full:
-            item["full"] = True
-        else:
-            item.pop("full", None)
-
-
-def resize_faces(drawing: list[dict], full: bool) -> None:
-    """Change the size of the faces, keeping each object at the same share of its face."""
-    for item in drawing:
-        side = face(item)
-        if not side or bool(item.get("full")) == full:
-            continue
-        axis = 0 if side in ("left", "right") else 1
-        near = side in ("left", "top")
-        reach, size = depth(axis, full), SIZE[axis]
-        centre = item["xy"[axis]]
-        away = (-centre if near else centre - 1) * size * reach / depth(axis, not full)
-        length = item["wh"[axis]] * size
-        if item["type"] in SHAPE_TYPES:
-            length = min(length, reach)                     # a drawing must fit its face
-        away = max(length / 2, min(reach - length / 2, away)) if length < reach else reach / 2
-        new = {name: item[name] for name in "xywh"}
-        new["xy"[axis]] = round(-away / size if near else 1 + away / size, 4)
-        new["wh"[axis]] = round(length / size, 4)
-        if item["type"] == "square" or item["type"] == "circle":
-            other = 1 - axis                                # keep it square or round
-            new["wh"[other]] = round(new["wh"[axis]] * size / SIZE[other], 4)
-        item["full"] = full
-        if item["type"] in PATH_TYPES:
-            reshape(item, *(new[name] for name in "xywh"))
-        else:
-            item.update(new)
-    mark_faces(drawing, full)
-
-
 def _spot(x, y) -> list[float]:
     return [place(x, 0), place(y, 1)]
 
 
-def face(item: dict) -> str:
+def default_box() -> dict:
+    """Front and depths in drawing pixels; ``mm`` is what the player typed in, if anything."""
+    return {"width": SIZE[0], "height": SIZE[1], "depth": dict.fromkeys(SIDES, DEPTH),
+            "corner": None, "mm": None}
+
+
+def deepest(side: str) -> int:
+    return SIZE[0] if side in ("left", "right") else SIZE[1]
+
+
+def _whole(value, low: int, high: int, default: int) -> int:
+    return min(high, max(low, value)) if type(value) is int else default
+
+
+def _read_box(entry: dict) -> dict:
+    """A box entry from a file, with anything odd replaced by the usual value."""
+    box = default_box()
+    box["width"] = _whole(entry.get("width"), MIN_FRONT, SIZE[0], SIZE[0])
+    box["height"] = _whole(entry.get("height"), MIN_FRONT, SIZE[1], SIZE[1])
+    depths = entry.get("depth") if isinstance(entry.get("depth"), dict) else {}
+    box["depth"] = {side: _whole(depths.get(side), MIN_DEPTH, deepest(side), DEPTH)
+                    for side in SIDES}
+    box["corner"] = _between(entry.get("corner"), range(len(CORNERS)), None)
+    mm = entry.get("mm")
+    if isinstance(mm, dict) and all(
+            isinstance(mm.get(n), (int, float)) and 0 < mm[n] <= 5000
+            for n in ("width", "length", *SIDES)):
+        box["mm"] = {n: mm[n] for n in ("width", "length", *SIDES)}
+    return box
+
+
+def box_of(drawing) -> dict:
+    for entry in drawing if isinstance(drawing, list) else []:
+        if isinstance(entry, dict) and entry.get("type") == "box":
+            return _read_box(entry)
+    return default_box()
+
+
+def objects_of(drawing: list[dict]) -> list[dict]:
+    return [item for item in drawing if item["type"] != "box"]
+
+
+def with_box(box: dict, objects: list[dict]) -> list[dict]:
+    """The drawing as it is stored."""
+    if box == default_box():
+        return objects
+    return [{"type": "box", "inputs": {}, **box, "depth": dict(box["depth"])}, *objects]
+
+
+def box_from_mm(mm: dict, corner: int | None) -> dict:
+    """A box from real measurements: ``width``, ``length`` and the height of each side."""
+    scale = min(SIZE[0] / mm["width"], SIZE[1] / mm["length"],
+                SIZE[0] / max(mm["left"], mm["right"]), SIZE[1] / max(mm["top"], mm["bottom"]))
+
+    def pixels(value, low, high):                        # on the grid, so that edges line up
+        return int(min(high, max(low, round(value * scale / 20) * 20)))
+
+    return {"width": pixels(mm["width"], MIN_FRONT, SIZE[0]),
+            "height": pixels(mm["length"], MIN_FRONT, SIZE[1]),
+            "depth": {side: pixels(mm[side], MIN_DEPTH, deepest(side)) for side in SIDES},
+            "corner": corner, "mm": dict(mm)}
+
+
+def mm_of(box: dict) -> dict:
+    """The measurements to show for a box: those typed in, else a guess at 5 pixels per mm."""
+    if box["mm"]:
+        return dict(box["mm"])
+    return {"width": box["width"] / 5, "length": box["height"] / 5,
+            **{side: box["depth"][side] / 5 for side in SIDES}}
+
+
+def set_depth(box: dict, side: str, pixels: int, every: bool) -> dict:
+    """A copy of the box with one side, or ``every`` side, this deep."""
+    result = {**box, "depth": dict(box["depth"]), "mm": mm_of(box)}
+    for name in SIDES if every else (side,):
+        new = int(min(deepest(name), max(MIN_DEPTH, pixels)))
+        result["mm"][name] = round(result["mm"][name] * new / box["depth"][name], 1)
+        result["depth"][name] = new
+    if every:                                            # equal in mm as well
+        result["mm"].update(dict.fromkeys(SIDES, result["mm"][side]))
+    return result
+
+
+def refit(objects: list[dict], old: dict, new: dict) -> None:
+    """Move everything along when the box changes size, each staying on its own face.
+
+    Shapes are stretched with their face; controls keep their size.
+    """
+    def follow(value: float, axis: int) -> float:        # value and result in fractions
+        near, far = (("left", "right") if axis == 0 else ("top", "bottom"))
+        length = "width" if axis == 0 else "height"
+        pixel = value * SIZE[axis]
+        if pixel < 0:
+            pixel *= new["depth"][near] / old["depth"][near]
+        elif pixel > old[length]:
+            pixel = new[length] + (pixel - old[length]) * new["depth"][far] / old["depth"][far]
+        else:
+            pixel *= new[length] / old[length]
+        return pixel / SIZE[axis]
+
+    for item in objects:
+        if item["type"] in PATH_TYPES:
+            item["points"] = [_spot(follow(x, 0), follow(y, 1)) for x, y in item["points"]]
+            fit(item)
+            continue
+        x, y, w, h = (item[n] for n in "xywh")
+        item["x"], item["y"] = place(follow(x, 0), 0), place(follow(y, 1), 1)
+        if item["type"] in SHAPE_TYPES:
+            left, right = follow(x - w / 2, 0), follow(x + w / 2, 0)
+            top, bottom = follow(y - h / 2, 1), follow(y + h / 2, 1)
+            width, height = right - left, bottom - top
+            if item["type"] != "rect":                   # square and round stay so
+                side = min(width * SIZE[0], height * SIZE[1])
+                width, height = side / SIZE[0], side / SIZE[1]
+            item["x"], item["y"] = place((left + right) / 2, 0), place((top + bottom) / 2, 1)
+            item["w"], item["h"] = span(width, 0), span(height, 1)
+
+
+def face(item: dict, box: dict | None = None) -> str:
     """Which side of the box an object sits on; "" for the front."""
-    x, y = item["x"], item["y"]
-    return "left" if x < 0 else "right" if x > 1 else "top" if y < 0 else \
-        "bottom" if y > 1 else ""
+    box = box or default_box()
+    x, y = item["x"] * SIZE[0], item["y"] * SIZE[1]
+    return "left" if x < -.5 else "right" if x > box["width"] + .5 else \
+        "top" if y < -.5 else "bottom" if y > box["height"] + .5 else ""
 
 
-def sides(drawing: list[dict]) -> set[str]:
+def sides(drawing: list[dict], box: dict | None = None) -> set[str]:
     """The sides that have something on them."""
-    found = {face(item) for item in drawing}
-    for item in drawing:                         # a shape may reach round the edge
-        for x, y in item.get("points", ()):
-            found.add(face({"x": x if abs(x - .5) > .5 + 20 / SIZE[0] else .5,
-                            "y": y if abs(y - .5) > .5 + 20 / SIZE[1] else .5}))
+    box = box or box_of(drawing)
+    found = set()
+    for item in objects_of(drawing):
+        found.add(face(item, box))
+        for x, y in item.get("points", ()):      # a shape may reach round the edge
+            px, py = x * SIZE[0], y * SIZE[1]
+            found.add("left" if px < -20 else "right" if px > box["width"] + 20 else
+                      "top" if py < -20 else "bottom" if py > box["height"] + 20 else "")
     return found - {""}
 
 
-def sheet(shown, full: bool = False) -> tuple[int, int, int, int]:
+def sheet(shown, box: dict | None = None) -> tuple[int, int, int, int]:
     """(left, top, width, height) of the front with these sides, in front drawing pixels."""
-    across, down = depth(0, full), depth(1, full)
-    left, top = (across if "left" in shown else 0), (down if "top" in shown else 0)
-    return (-left, -top, SIZE[0] + left + (across if "right" in shown else 0),
-            SIZE[1] + top + (down if "bottom" in shown else 0))
+    box = box or default_box()
+    depth = {side: box["depth"][side] if side in shown else 0 for side in SIDES}
+    return (-depth["left"], -depth["top"], box["width"] + depth["left"] + depth["right"],
+            box["height"] + depth["top"] + depth["bottom"])
 
 
-def clamp(x: float, y: float, area: tuple) -> tuple[float, float]:
+def clamp(x: float, y: float, area: tuple, front: tuple = SIZE) -> tuple[float, float]:
     """Keep a spot on the drawn faces; the empty corners between the sides are not one."""
-    x = min((area[0] + area[2]) / SIZE[0], max(area[0] / SIZE[0], x))
-    y = min((area[1] + area[3]) / SIZE[1], max(area[1] / SIZE[1], y))
-    across, down = max(-x, x - 1, 0) * SIZE[0], max(-y, y - 1, 0) * SIZE[1]
-    if across and down:
+    px = min(area[0] + area[2], max(area[0], x * SIZE[0]))
+    py = min(area[1] + area[3], max(area[1], y * SIZE[1]))
+    across, down = max(-px, px - front[0], 0), max(-py, py - front[1], 0)
+    if across > .5 and down > .5:
         if across < down:
-            x = min(1.0, max(0.0, x))
+            px = min(front[0], max(0, px))
         else:
-            y = min(1.0, max(0.0, y))
-    return x, y
+            py = min(front[1], max(0, py))
+    return px / SIZE[0], py / SIZE[1]
 
 
 def shifted(item: dict, area: tuple) -> dict:
@@ -264,12 +343,11 @@ def to_path(item: dict) -> dict:
     return fit(item)
 
 
-def reshape(item: dict, x: float, y: float, w: float, h: float) -> None:
-    """Move and stretch a path to a new position and size; it stays on the panel."""
-    full = bool(item.get("full"))
-    across_, down_ = depth(0, full) / SIZE[0], depth(1, full) / SIZE[1]
-    x = min(max(x, w / 2 - across_), 1 + across_ - w / 2)
-    y = min(max(y, h / 2 - down_), 1 + down_ - h / 2)
+def reshape(item: dict, x: float, y: float, w: float, h: float, area: tuple | None = None) -> None:
+    """Move and stretch a path to a new position and size; it stays on the box."""
+    area = area or sheet(SIDES)
+    x = min(max(x, area[0] / SIZE[0] + w / 2), (area[0] + area[2]) / SIZE[0] - w / 2)
+    y = min(max(y, area[1] / SIZE[1] + h / 2), (area[1] + area[3]) / SIZE[1] - h / 2)
     across = w / item["w"] if item["w"] else 1
     down = h / item["h"] if item["h"] else 1
     item["points"] = [_spot(x + (px - item["x"]) * across, y + (py - item["y"]) * down)
@@ -378,9 +456,17 @@ def horizontal(item: dict) -> bool:
 def clean(drawing) -> list[dict]:
     """Keep only well-formed objects: the list may come from a hand-edited or shared file."""
     result, used = [], set()
-    for entry in drawing[:MAX_OBJECTS] if isinstance(drawing, list) else []:
+    entries = drawing[:MAX_OBJECTS] if isinstance(drawing, list) else []
+    box = box_of(entries)
+    # An unreleased build marked every object instead of describing the box.
+    if box == default_box() and any(isinstance(e, dict) and e.get("full") is True
+                                    for e in entries):
+        box["depth"] = {side: deepest(side) for side in SIDES}
+    for entry in entries:
         try:
             kind = entry["type"]
+            if kind == "box":
+                continue
             if kind == "knob" and "axis" in entry.get("inputs", {}):
                 kind = "pot"                  # one knob type did both in an earlier build
             settings = {n: entry.get(n) for n in ("corner", "positions", "colour", "fill")}
@@ -388,8 +474,6 @@ def clean(drawing) -> list[dict]:
                 make(kind, entry["x"], entry["y"], entry["w"], entry["h"], **settings)
             text = entry.get("text", "")
             item["text"] = " ".join(text.split())[:80] if isinstance(text, str) else ""
-            if entry.get("full") is True:
-                item["full"] = True
             inputs = entry.get("inputs", {})
             for slot in slots(item):
                 key = inputs.get(slot)
@@ -399,7 +483,7 @@ def clean(drawing) -> list[dict]:
         except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
             continue
         result.append(item)
-    return result
+    return with_box(box, result)
 
 
 def slot_point(item: dict, slot: str) -> tuple[float, float]:

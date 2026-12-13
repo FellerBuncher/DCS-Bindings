@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-- DCS-ButtonBox: **Faces as big as the front** for the top, bottom and sides. Version 1.2.0 would
-  show them as narrow strips again.
+- DCS-ButtonBox: **Box sizes…** draws a box from width, length and height, with a choice of
+  edges. Drag a side's edge to change its height, locked to the same on all sides if wanted.
+  Version 1.2.0 shows such a box with the standard sizes.
 
 ## 1.2.0 - 2026-12-13
 
