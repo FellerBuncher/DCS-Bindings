@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import (backup, boxshare, combined, conflicts, detect, gripmap, history, installer,
-               reminder, schematics, setups)
+               missing, reminder, schematics, setups)
 from .hardware import NO_GRIP, HardwareDatabase, Item
 from .images import ImageStore, quality
 from .models import DcsInstallation, Device, Module, ScanResult
@@ -24,7 +24,7 @@ Progress = Callable[[int, int], None]
 
 KIND_ORDER = ["stick", "throttle", "collective", "pedals", "mfd", "ufc", "button_box", "other"]
 MANIFEST = "generated.json"
-# What the left hand flies with in an aircraft.
+# What the left hand flies with in an aircraft, and what the player owns for it.
 LEFT_HAND = {"both": "Throttle + collective", "throttle": "Throttle", "collective": "Collective"}
 GRIP_FILE = "GripAssignments.txt"
 # Where one of several like controllers sits (MFD frames, panels, ...). Free text is allowed.
@@ -92,6 +92,7 @@ class KneeboardService:
         self.scanned_stamp: tuple | None = None
         self.scan: ScanResult | None = None
         self.axes: dict[str, set] = {}       # controller GUID -> axes the hardware has
+        self._offered: dict[str, missing.Catalogue] = {}     # module folder -> its functions
 
     # -- detection -------------------------------------------------------------
     def detect(self) -> list[DcsInstallation]:
@@ -119,6 +120,7 @@ class KneeboardService:
         self.scanned_stamp = self.input_stamp(installation)
         scanner = Scanner(installation, self.config["include_defaults"], log)
         self.scan = scanner.scan(progress)
+        self._offered = {m.folder: missing.catalogue(m) for m in self.scan.modules}
         return self.scan
 
     @staticmethod
@@ -229,6 +231,36 @@ class KneeboardService:
         conflict.intended = intended
         self.config.save()
 
+    # -- functions without a control -------------------------------------------------
+    def missing_functions(self, modules: list[Module] | None = None) -> list[missing.Missing]:
+        """What each aircraft offers and no controller has. An unplugged controller counts as
+        having its functions: they are back as soon as it is."""
+        if not self.scan:
+            return []
+        unneeded = set(self.config["unneeded_functions"])
+        result = []
+        for module in self.scan.modules if modules is None else modules:
+            if module.folder not in self._offered:
+                self._offered[module.folder] = missing.catalogue(module)
+            controllers = [self._controller(d) for k in module.bindings
+                           if not (d := self.scan.devices[k]).stale]
+            found = missing.find(module, controllers, self._offered[module.folder])
+            for entry in found:
+                entry.unneeded = entry.ident in unneeded
+            result += found
+        return result
+
+    def without_function_list(self, modules: list[Module] | None = None) -> list[str]:
+        """Aircraft no advice can be given for, because DCS's own profile was not read."""
+        listed = modules if modules is not None else self.scan.modules if self.scan else []
+        return sorted(m.name for m in listed if not m.functions)
+
+    def set_unneeded(self, entry: missing.Missing, unneeded: bool) -> None:
+        values = [v for v in self.config["unneeded_functions"] if v != entry.ident]
+        self.config["unneeded_functions"] = values + [entry.ident] if unneeded else values
+        entry.unneeded = unneeded
+        self.config.save()
+
     # -- backups of DCS's controls ---------------------------------------------------
     def backups(self) -> list[backup.Backup]:
         return backup.backups(self.config.backup_dir)
@@ -287,27 +319,36 @@ class KneeboardService:
         self.config.save()
 
     # -- throttle and/or collective per aircraft ----------------------------------
-    def detected_collective(self) -> bool:
+    def detected_controls(self) -> str:
+        """Throttle, collective or both, going by the recognised controllers."""
         devices = self.scan.devices.values() if self.scan else []
-        return any(not d.stale and (c := self.component_for(d)) is not None
-                   and c.kind == "collective" for d in devices)
+        kinds = {c.kind for d in devices if not d.stale and (c := self.component_for(d))}
+        if "collective" not in kinds:
+            return "throttle"
+        return "both" if "throttle" in kinds else "collective"
 
-    def has_collective(self) -> bool:
-        """The player's answer; until given, whether one was found."""
-        answer = self.config["has_collective"]
-        return self.detected_collective() if answer is None else bool(answer)
+    def hand_controls(self) -> str:
+        """What the player owns; until answered, what was found."""
+        answer = self.config["hand_controls"]
+        return answer if answer in LEFT_HAND else self.detected_controls()
 
-    def set_has_collective(self, answer: bool) -> None:
-        self.config["has_collective"] = bool(answer)
+    def set_hand_controls(self, value: str) -> None:
+        self.config["hand_controls"] = value
         self.config.save()
 
+    def has_collective(self) -> bool:
+        return self.hand_controls() != "throttle"
+
+    def chooses_left_hand(self) -> bool:
+        """Only someone who owns both has something to choose per aircraft."""
+        return self.hand_controls() == "both"
+
     def default_left_hand(self, module: Module) -> str:
-        return "collective" if is_helicopter(module.folder) and self.has_collective() \
-            else "throttle"
+        return "collective" if is_helicopter(module.folder) else "throttle"
 
     def left_hand(self, module: Module) -> str:
-        if not self.has_collective():
-            return "throttle"               # earlier choices are kept for if that changes
+        if not self.chooses_left_hand():
+            return self.hand_controls()     # earlier choices are kept for if that changes
         value = self.config["left_hand"].get(module.folder)
         return value if value in LEFT_HAND else self.default_left_hand(module)
 
@@ -323,8 +364,6 @@ class KneeboardService:
         hand = self.left_hand(module)
         component = self.component_for(device)
         kind = component.kind if component else ""
-        if kind == "collective" and not self.has_collective():
-            return False
         return hand == "both" or kind not in ("throttle", "collective") or kind == hand
 
     def included_devices(self, module: Module) -> list[Device]:
@@ -567,8 +606,7 @@ class KneeboardService:
             # A base left out of the pages (e.g. unplugged) still has its chosen grip.
             stored = self.config["grips"].get(module.folder, {})
             for slot, found in names.items():
-                if slot == "collective" and (self.left_hand(module) == "throttle"
-                                             or not self.has_collective()):
+                if slot == "collective" and self.left_hand(module) == "throttle":
                     continue
                 if not found:
                     found.extend(dict.fromkeys(

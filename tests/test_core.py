@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from dcskb.core import combined, panel, schematics, setups
+from dcskb.core import combined, missing, panel, schematics, setups
 from dcskb.core import backup, cleanup, images, installer, luatable, reminder
 from dcskb.core.detect import connected_devices, detect_installations
 from dcskb.core.gripmap import suggest, translate
@@ -607,26 +607,139 @@ def test_throttle_or_collective_per_module(tmp_path):
     def used(module):
         return sorted(d.guid for d in service.included_devices(module))
 
-    # Not answered yet: a collective was found, so helicopters default to it.
-    assert service.has_collective()
+    # Not answered yet: both were found, so helicopters default to the collective.
+    assert service.hand_controls() == "both" and service.chooses_left_hand()
     assert used(apache) == ["C", "S"] and used(hornet) == ["S", "T"]
     assert "Apache" in service.grip_assignments([apache])[0][2]
 
     service.set_left_hand(hornet, "both")
     assert used(hornet) == ["C", "S", "T"]
-    service.set_has_collective(False)
+    service.set_hand_controls("throttle")
+    assert not service.chooses_left_hand()
     assert used(apache) == ["S", "T"] and used(hornet) == ["S", "T"]
     assert service.grip_assignments([apache])[0][2] == "None"
-    assert Config(tmp_path)["has_collective"] is False          # remembered
+    assert Config(tmp_path)["hand_controls"] == "throttle"      # remembered
 
-    service.set_has_collective(True)
+    service.set_hand_controls("collective")
+    assert not service.chooses_left_hand()
+    assert used(apache) == ["C", "S"] and used(hornet) == ["C", "S"]
+
+    service.set_hand_controls("both")
     assert service.left_hand(hornet) == "both"                  # the earlier choice survived
     service.reset_left_hands()
     assert (service.left_hand(apache), service.left_hand(hornet)) == ("collective", "throttle")
 
+    throttle = service.scan.devices.pop(devices["T"].key)
+    service.config["hand_controls"] = ""
+    assert service.hand_controls() == service.left_hand(hornet) == "collective"
+    service.scan.devices[throttle.key] = throttle
     del service.scan.devices[devices["C"].key]
-    service.config["has_collective"] = None
     assert not service.has_collective() and service.left_hand(apache) == "throttle"
+
+
+@pytest.mark.parametrize("old, new", [(True, "both"), (False, "throttle"), (None, "")])
+def test_collective_answer_of_older_versions_is_kept(tmp_path, old, new):
+    (tmp_path / "config.json").write_text(json.dumps({"has_collective": old}))
+    config = Config(tmp_path)
+    assert config["hand_controls"] == new and "has_collective" not in config.data
+
+    saved = setups.save(config, "Old")
+    data = json.loads(saved.read_text())
+    del data["settings"]["hand_controls"]
+    data["settings"]["has_collective"] = old
+    saved.write_text(json.dumps(data))
+    assert setups.is_current(config, saved)
+    setups.apply(config, saved)
+    assert config["hand_controls"] == new
+
+
+HORNET_LUA = r"""
+local hotas = {_('Special'), _('HOTAS')}
+return {
+  keyCommands = {
+    {combos = {{key = 'JOY_BTN1'}}, name = _('Gun Trigger - SECOND DETENT (Press to shoot)'), category = hotas},
+    {name = _('Weapon Release Button'), category = _('Stick')},
+    {name = _('Sensor Switch - Fwd'), category = hotas},
+    {name = _('Sensor Switch - Aft'), category = hotas},
+    {name = _('Sensor Switch - FWD else AFT'), category = hotas},
+    {name = _('RAID Button'), category = _('Throttle Grip')},
+    {name = _('Landing Gear Control Handle - DOWN'), category = _('Left Panel')},
+    {name = _('Landing Gear Warning Light Test'), category = _('Left Panel')},
+    {name = _('Obscure Knob'), category = _('Right Panel')},
+    {name = _('Camera Trim'), category = _('View Cockpit')},
+  },
+  axisCommands = {
+    {combos = defaultDeviceAssignmentFor('roll'), name = _('Roll')},
+    {name = _('Pitch')},
+    {name = _('Radar Pitch Knob')},
+    {name = _('Thrust')},
+    {combos = {{key = 'JOY_Z'}}, name = _('Throttle Designator Controller - Horizontal Axis')},
+  },
+}
+"""
+
+
+def missing_setup(dcs, tmp_path):
+    profile = dcs.install_dir / "Mods" / "aircraft" / "FA-18C" / "Input" / "FA-18C" / "joystick"
+    (profile / "default.lua").write_text(HORNET_LUA)
+    (dcs.input_dir / "FA-18C_hornet" / "joystick" / f"{STICK}.diff.lua").write_text(
+        """return {["keyDiffs"] = {["d1"] = {["name"] = "Sensor Switch - Fwd",
+           ["added"] = {[1] = {["key"] = "JOY_BTN5"}}}}}""")
+    service = KneeboardService(Config(tmp_path / "home"))
+    service.run_scan(dcs, log=lambda _: None)
+    return service
+
+
+def test_missing_functions_are_advised(dcs, tmp_path):
+    service = missing_setup(dcs, tmp_path)
+    found = service.missing_functions()
+    # Only what the aircraft has and is unbound; no trim, because only a camera has that name.
+    assert [m.subject for m in found if m.important] == \
+        ["Pitch", "Throttle", "Weapon release", "Landing gear"]
+    assert found[0].names == ["Pitch"]
+    assert found[3].names == ["Landing Gear Control Handle - DOWN"]
+    others = {m.subject: m for m in found if m.kind != "basic"}
+    assert set(others) == {"RAID Button", "Sensor Switch"}
+    assert others["Sensor Switch"].kind == "partly"
+    assert others["Sensor Switch"].names == ["Sensor Switch - Aft"]
+    assert others["Sensor Switch"].mapped == ["Sensor Switch - Fwd"]
+    assert "in DCS: Thrust" in missing.report_text(found)
+
+    service.set_unneeded(found[0], True)
+    again = missing_setup(dcs, tmp_path)
+    assert [m.subject for m in again.missing_functions() if m.unneeded] == ["Pitch"]
+    assert "Pitch" not in [m.subject for m in again.missing_functions() if m.important]
+
+
+def test_default_axis_the_controller_lacks_does_not_count_as_mapped(dcs, tmp_path):
+    service = missing_setup(dcs, tmp_path)
+    service.axes = {GUID.strip("{}"): set()}
+    assert "Roll" in [m.subject for m in service.missing_functions()]
+
+
+def test_unplugged_controllers_keep_their_functions(dcs, tmp_path):
+    service = missing_setup(dcs, tmp_path)
+    before = [m.ident for m in service.missing_functions()]
+    for device in service.scan.devices.values():
+        device.connected = False
+    assert [m.ident for m in service.missing_functions()] == before
+
+
+def test_no_advice_without_the_functions_of_dcs(dcs, tmp_path):
+    dcs.install_dir = None
+    service = KneeboardService(Config(tmp_path / "home"))
+    service.run_scan(dcs, log=lambda _: None)
+    assert service.missing_functions() == []
+    assert service.without_function_list() == ["F/A-18C"]
+
+
+@pytest.mark.parametrize("name, switch", [
+    ("TMS Switch - UP", "TMS Switch"), ("HOTAS Boat Switch Forward", "HOTAS Boat Switch"),
+    ("Trigger, 1st Detent", "Trigger"), ("RAID Button", "RAID Button"), ("Up", "Up"),
+    ("Cyclic - Flare Dispense Button", "Cyclic - Flare Dispense Button"),
+    ("Collective - Polarity Switch - Up/B", "Collective - Polarity Switch")])
+def test_switch_names(name, switch):
+    assert missing.switch_of(name) == switch
 
 
 def test_planes_and_helicopters_are_separated():

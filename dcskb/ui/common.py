@@ -49,7 +49,8 @@ class Page(QWidget):
         heading = QLabel(self.title)
         heading.setObjectName("pageTitle")
         self.body.addWidget(heading)
-        self.body.addWidget(hint(self.explanation))
+        self.intro = hint(self.explanation)
+        self.body.addWidget(self.intro)
 
     def enter(self) -> None:
         """Refresh from the model each time the page is shown."""

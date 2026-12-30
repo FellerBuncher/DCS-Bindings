@@ -31,10 +31,10 @@ Double-click `run.bat`. On a new machine it creates `.venv` and installs `requir
    a *Position* for like devices.
    *Connected* is what Windows reports now. Bindings left under an earlier ID of a controller are
    hidden as old entries (tick *Show old entries* to see them).
-4. **Your Setup** - say whether you have a collective.
+4. **Your Setup** - say whether you have a throttle, a collective or both.
 5. **Module Review** - tick aircraft and choose *Generate only* or *Generate and install*.
-   Helicopters start on *Collective* (if you have one), everything else on *Throttle*; change
-   any row, including *Throttle + collective*.
+   If you have both a throttle and a collective, also choose which each aircraft uses, or
+   *Throttle + collective*; helicopters start on *Collective*, everything else on *Throttle*.
 6. **Your Grips** - tick the grips you own.
 7. **Grip Selection** - say which grip is on each stick and collective base, per aircraft.
 8. **Image Review** - search or upload pictures; *Callouts & names* places labels on a photo.
@@ -78,6 +78,16 @@ After reading the bindings the app warns about:
 them, saves the list as text and lets you mark one as on purpose. The app does not change your
 bindings: clear them in DCS. Plugged-in controllers are asked which axes they really have, so DCS
 defaults on non-existing axes are ignored. Unplugged controllers are not checked.
+
+## Missing functions
+
+**Module Review** also counts the basic functions of each aircraft that are on none of your
+controllers: flight axes, trim, trigger, weapon release, countermeasures, radio, gear, flaps and so
+on. **Missing functions…** lists them with the names to look for in DCS, can add the other switches
+DCS files under the stick, throttle or collective, and lets you mark one as not needed. The advice
+only contains functions DCS offers for that aircraft, so it needs the DCS program folder and
+*default bindings* included. Functions are recognised by name, so an oddly named one can be missed.
+Keyboard and mouse bindings are not looked at.
 
 ## What is remembered
 

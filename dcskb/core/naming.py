@@ -15,6 +15,14 @@ _DIRECTIONS = {"U": "Up", "UR": "Up-Right", "R": "Right", "DR": "Down-Right",
 _AXES = {"JOY_X": "X Axis", "JOY_Y": "Y Axis", "JOY_Z": "Z Axis", "JOY_RX": "RX Axis",
          "JOY_RY": "RY Axis", "JOY_RZ": "RZ Axis"}
 
+_HANDS_ON = re.compile(r"\bhotas\b|\bstick\b|\bthrottles?\b|\bcyclic\b|\bcollective\b|"
+                       r"\bcontrol column\b|\bgrips?\b", re.I)
+
+
+def is_hands_on(categories: list[str]) -> bool:
+    """Whether DCS files a function under the stick, throttle or collective."""
+    return any(_HANDS_ON.search(c) for c in categories)
+
 
 def normalize_action(name: str) -> str:
     for pattern, replacement in _REPLACEMENTS:

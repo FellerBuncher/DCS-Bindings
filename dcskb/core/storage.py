@@ -32,7 +32,8 @@ DEFAULTS: dict = {
     "positions": {},             # device key -> where it sits ("Left", "Bottom", ...)
     "intended_doubles": [],      # double bindings the player marked as on purpose
     "backup_dir": "",            # bindings backups; empty = Documents
-    "has_collective": None,      # None = not answered yet (use what is detected)
+    "unneeded_functions": [],    # advised functions the player does not want to map
+    "hand_controls": "",         # "throttle"/"collective"/"both" owned; empty = not answered yet
     "left_hand": {},             # module folder -> "throttle"/"collective"/"both" if chosen
     "remember_session": False,   # set after a successful scan: reread at next start
     "last_step": 0,
@@ -51,6 +52,15 @@ DEFAULTS: dict = {
     "grip_reference": {},        # grip id -> callout id whose names/callouts define it
     "modules": {},               # module folder -> {"selected": bool, "install": bool}
 }
+
+
+def migrate(data: dict) -> dict:
+    """Bring settings written by an older version up to date, in place."""
+    # Up to 1.4.1 the only question was whether there is a collective next to the throttle.
+    had_collective = data.pop("has_collective", None)
+    if had_collective is not None:
+        data.setdefault("hand_controls", "both" if had_collective else "throttle")
+    return data
 
 
 def default_home() -> Path:
@@ -92,7 +102,7 @@ class Config:
             self.warning = (f"Settings file was damaged ({exc}). Defaults are in use; "
                             f"the old file was kept as {backup.name}.")
             return
-        for key, value in loaded.items():
+        for key, value in migrate(loaded).items():
             # Ignore values whose type no longer matches (hand edits).
             if key not in DEFAULTS or DEFAULTS[key] is None \
                     or isinstance(value, type(DEFAULTS[key])):

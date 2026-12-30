@@ -46,7 +46,7 @@ class Controller:
     has_no_axes: bool = False        # a frame or panel, when the hardware cannot be asked
 
 
-def _exists(binding: Binding, controller: Controller) -> bool:
+def exists(binding: Binding, controller: Controller) -> bool:
     """DCS assigns default axes to any controller, including ones without that axis."""
     if not binding.is_axis or binding.source == "user":
         return True
@@ -86,7 +86,7 @@ def find(module: Module, controllers: list[Controller], input_dir: Path) -> list
     for controller in controllers:
         for listed, source in ((True, module.bindings), (False, module.hidden)):
             entries += [(controller, b, listed) for b in source.get(controller.key, [])
-                        if _exists(b, controller)]
+                        if exists(b, controller)]
     result = []
 
     def add(kind, subject, ident, members, details):

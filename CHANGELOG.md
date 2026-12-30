@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- *Your Setup* asks whether you have a throttle, a collective or both. An earlier answer is kept.
+- *Module Review* offers throttle, collective or both per aircraft only if you have both; with one
+  of them the choice is gone.
+- **Missing functions…** advises per aircraft which functions are on none of your controllers.
+
 ## 1.4.1 - 2026-12-13
 
 - Both exes are much smaller, about 43 MB instead of 113 MB: OpenCV, NumPy and unused parts of

@@ -296,7 +296,10 @@ def _commands(table, field: str) -> list[dict]:
             continue
         category = command["category"]
         if lupa.lua_type(category) == "table":
+            categories = [c for c in category.values() if isinstance(c, str)]
             category = category[1]
+        else:
+            categories = [category] if isinstance(category, str) else []
         combos = []
         if lupa.lua_type(command["combos"]) == "table":
             for combo in command["combos"].values():
@@ -309,5 +312,6 @@ def _commands(table, field: str) -> list[dict]:
                 combos.append({"key": key, "reformers": tuple(reformers)})
         result.append({"name": name,
                        "category": category if isinstance(category, str) else "",
+                       "categories": categories,
                        "combos": combos})
     return result

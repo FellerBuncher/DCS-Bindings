@@ -12,11 +12,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from .storage import DEFAULTS, Config
+from .storage import DEFAULTS, Config, migrate
 
 KEYS = ("page_style", "page_layout", "hardware_overrides", "excluded_devices",
-        "included_devices", "custom_names", "positions", "intended_doubles", "has_collective",
-        "left_hand", "skipped_pages", "owned_grips", "grips", "images", "hotspots",
+        "included_devices", "custom_names", "positions", "intended_doubles",
+        "unneeded_functions", "hand_controls", "left_hand", "skipped_pages", "owned_grips", "grips", "images", "hotspots",
         "control_names", "grip_maps", "grip_reference", "modules", "page_groups",
         "page_drawing", "page_edits")
 LAST = "last-generated"
@@ -88,7 +88,7 @@ def listing(config: Config) -> list[Setup]:
 
 def _settings(path: Path) -> dict:
     """The stored settings; anything missing or of the wrong type gets its default."""
-    stored = _read(path)["settings"]
+    stored = migrate(_read(path)["settings"])
     result = {}
     for key in KEYS:
         value = stored.get(key, DEFAULTS[key])

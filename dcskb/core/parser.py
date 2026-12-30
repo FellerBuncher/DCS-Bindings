@@ -9,9 +9,9 @@ from typing import Callable
 from . import luatable
 from .dcs_defaults import DcsDefaults, template_name
 from .detect import connected_devices
-from .models import Binding, DcsInstallation, Device, Module, ScanResult
+from .models import Binding, DcsInstallation, Device, Function, Module, ScanResult
 from .modules import module_info
-from .naming import normalize_action
+from .naming import is_hands_on, normalize_action
 
 _DEVICE_FILE = re.compile(r"^(?P<name>.*?)\s*(?:\{(?P<guid>[0-9A-Fa-f-]{36})\})?\.diff\.lua$")
 
@@ -96,6 +96,12 @@ def _to_bindings(commands: list[dict], is_axis: bool, has_defaults: bool,
                 source="user" if user else "default",
             ))
     return bindings
+
+
+def _functions(commands: list[dict], is_axis: bool) -> set[Function]:
+    """What the aircraft offers, without DCS's camera commands."""
+    return {Function(normalize_action(c["name"]), is_axis, is_hands_on(c["categories"]))
+            for c in commands if not c["category"].lower().startswith(_NOISE_CATEGORIES)}
 
 
 def _device_files(joystick_dir: Path):
@@ -224,6 +230,7 @@ class Scanner:
                         self.log(message)
             has_defaults = commands is not None
             keys_cmds, axis_cmds, template = copy.deepcopy(commands) if commands else ([], [], {})
+            module.functions |= _functions(keys_cmds, False) | _functions(axis_cmds, True)
             if key not in user_files:
                 # No user diff: DCS applies the module's template diff instead.
                 for target, section in ((keys_cmds, "keyDiffs"), (axis_cmds, "axisDiffs")):

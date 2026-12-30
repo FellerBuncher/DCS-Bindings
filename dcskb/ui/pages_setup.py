@@ -17,6 +17,7 @@ from ..core.service import LEFT_HAND, POSITION_LENGTH, POSITIONS
 from .cleanup_dialog import CleanupDialog
 from .common import Page, button, fix_column, hint, tree
 from .doubles_dialog import DoublesDialog
+from .missing_dialog import MissingDialog
 from .theme import colour
 
 
@@ -474,62 +475,67 @@ class HardwarePage(Page):
 
 class SetupPage(Page):
     title = "Your Setup"
-    explanation = ("Do you have a collective? The answer sets the starting choice for every "
-                   "aircraft on the next step: helicopters use the collective, everything else "
-                   "the throttle.")
+    explanation = ("What do you have for your left hand? Only what you have gets kneeboard pages. "
+                   "With both, you choose per aircraft on the next step; helicopters start on the "
+                   "collective, everything else on the throttle.")
+    ANSWERS = {"throttle": "I have a throttle", "collective": "I have a collective",
+               "both": "I have both a throttle and a collective"}
+    FOUND = {"throttle": "No collective was found in your devices.",
+             "collective": "A collective and no throttle were found in your devices.",
+             "both": "A throttle and a collective were found in your devices."}
 
     def __init__(self, window):
         super().__init__(window)
-        self.yes = QRadioButton("I have a collective")
-        self.no = QRadioButton("I have no collective")
-        self.body.addWidget(self.yes)
-        self.body.addWidget(self.no)
+        self.answers = {}
+        for value, text in self.ANSWERS.items():
+            choice = QRadioButton(text)
+            choice.clicked.connect(lambda _=False, v=value: self._answer(v))
+            self.body.addWidget(choice)
+            self.answers[value] = choice
         self.found = hint("")
         self.body.addWidget(self.found)
         self.body.addStretch()
-        self.yes.clicked.connect(lambda _=False: self._answer(True))
-        self.no.clicked.connect(lambda _=False: self._answer(False))
 
     def enter(self):
-        has = self.service.has_collective()
-        (self.yes if has else self.no).setChecked(True)
-        detected = self.service.detected_collective()
-        text = "A collective was found in your devices." if detected else \
-            "No collective was found in your devices."
-        if self.service.config["has_collective"] is None:
+        self.answers[self.service.hand_controls()].setChecked(True)
+        text = self.FOUND[self.service.detected_controls()]
+        if not self.service.config["hand_controls"]:
             text += " The answer above is preselected from that; change it if it is wrong."
         self.found.setText(text)
 
-    def _answer(self, answer):
-        self.service.set_has_collective(answer)
+    def _answer(self, value):
+        self.service.set_hand_controls(value)
         self.window.invalidate()
         self.enter()
 
     def ready(self):
-        if self.service.config["has_collective"] is None:       # passing the page confirms it
-            self.service.set_has_collective(self.service.has_collective())
+        if not self.service.config["hand_controls"]:            # passing the page confirms it
+            self.service.set_hand_controls(self.service.hand_controls())
         return ""
 
 
 class ModulePage(Page):
     title = "Module Review"
-    explanation = ("Tick the aircraft to generate and say whether each is flown with a throttle, "
-                   "a collective or both: only those get pages. Choose 'Generate and install' to copy "
-                   "pages into DCS later. Select a module to inspect its bindings.")
+    explanation = ("Tick the aircraft to generate. Choose 'Generate and install' to copy pages into "
+                   "DCS later. Select a module to inspect its bindings.")
+    BOTH = (" Say for each whether you fly it with the throttle, the collective or both: only those "
+            "get pages.")
 
     def __init__(self, window):
         super().__init__(window)
         row = QHBoxLayout()
         row.addWidget(button("Select all", lambda: self._all(True)))
         row.addWidget(button("Select none", lambda: self._all(False)))
-        row.addWidget(button("Reset throttle / collective to defaults", self._reset))
+        self.reset = button("Reset throttle / collective to defaults", self._reset)
+        row.addWidget(self.reset)
         row.addWidget(button("Double bindings…", self._doubles))
+        row.addWidget(button("Missing functions…", self._missing))
         row.addStretch()
         self.body.addLayout(row)
         self.warning = hint("", "warning")
         self.body.addWidget(self.warning)
         self.modules = tree(["Module", "Bindings", "Throttle / collective", "After generating",
-                             "Double bindings"])
+                             "Double bindings", "Missing functions"])
         fix_column(self.modules, 2, 200)
         fix_column(self.modules, 3, 180)
         self.modules.itemChanged.connect(self._toggled)
@@ -539,6 +545,10 @@ class ModulePage(Page):
         self.body.addWidget(self.bindings, 2)
 
     def enter(self):
+        choose = self.service.chooses_left_hand()       # with only one there is nothing to ask
+        self.intro.setText(self.explanation + (self.BOTH if choose else ""))
+        self.reset.setVisible(choose)
+        self.modules.setColumnHidden(2, not choose)
         self.modules.blockSignals(True)
         self.modules.clear()
         for module in self.service.scan.modules:
@@ -546,14 +556,14 @@ class ModulePage(Page):
             item = QTreeWidgetItem(self.modules, [module.name, str(module.count())])
             item.setData(0, Qt.UserRole, module)
             item.setCheckState(0, Qt.Checked if state["selected"] else Qt.Unchecked)
-            hand = QComboBox()
-            for value, text in LEFT_HAND.items():
-                if value == "throttle" or self.service.has_collective():
+            if choose:
+                hand = QComboBox()
+                for value, text in LEFT_HAND.items():
                     hand.addItem(text, value)
-            hand.setCurrentIndex(hand.findData(self.service.left_hand(module)))
-            hand.currentIndexChanged.connect(
-                lambda _, c=hand, m=module: self._set_hand(m, c.currentData()))
-            self.modules.setItemWidget(item, 2, hand)
+                hand.setCurrentIndex(hand.findData(self.service.left_hand(module)))
+                hand.currentIndexChanged.connect(
+                    lambda _, c=hand, m=module: self._set_hand(m, c.currentData()))
+                self.modules.setItemWidget(item, 2, hand)
             combo = QComboBox()
             combo.addItem("Generate only", False)
             combo.addItem("Generate and install", True)
@@ -568,6 +578,7 @@ class ModulePage(Page):
     def _count(self):
         self.window.refresh_axes()
         found = [c for c in self.service.double_bindings() if c.serious]
+        advised = [m for m in self.service.missing_functions() if m.important]
         theme = self.service.config["theme"]
         self.marked = {}
         for index in range(self.modules.topLevelItemCount()):
@@ -576,6 +587,12 @@ class ModulePage(Page):
             item.setText(4, f"⚠ {len(mine)}" if mine else "none")
             item.setForeground(4, QColor(colour(theme, "warn" if mine else "muted")))
             item.setToolTip(4, "\n".join(c.subject for c in mine[:12]))
+            module = item.data(0, Qt.UserRole)
+            open_ = [m.subject for m in advised if m.module == module.folder]
+            item.setText(5, str(len(open_)) if open_ else "none" if module.functions else "unknown")
+            item.setForeground(5, QColor(colour(theme, "warn" if open_ else "muted")))
+            item.setToolTip(5, "\n".join(open_) if module.functions else
+                            "DCS's own list of functions for this aircraft could not be read.")
         for conflict in found:
             for where in conflict.inputs:
                 self.marked.setdefault((conflict.module, *where), []).append(conflict.subject)
@@ -587,6 +604,13 @@ class ModulePage(Page):
     def _doubles(self):
         item = self.modules.currentItem()
         DoublesDialog(self, self.window, item.data(0, Qt.UserRole) if item else None).exec()
+        if self.service.scan:
+            self._count()
+            self._details(self.modules.currentItem())
+
+    def _missing(self):
+        item = self.modules.currentItem()
+        MissingDialog(self, self.window, item.data(0, Qt.UserRole) if item else None).exec()
         if self.service.scan:
             self._count()
             self._details(self.modules.currentItem())
@@ -605,7 +629,7 @@ class ModulePage(Page):
         self.service.reset_left_hands()
         self.window.invalidate()
         self.enter()
-        self.window.status("Helicopters use the collective (if you have one), others the throttle.")
+        self.window.status("Helicopters use the collective, others the throttle.")
 
     def _all(self, selected):
         for index in range(self.modules.topLevelItemCount()):

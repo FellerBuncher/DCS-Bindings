@@ -30,6 +30,14 @@ class Binding:
     source: str = "user"            # "user" or "default"
 
 
+@dataclass(frozen=True)
+class Function:
+    """Something an aircraft can do according to DCS, bound or not."""
+    name: str
+    is_axis: bool = False
+    hands_on: bool = False          # DCS files it under the stick, throttle or collective
+
+
 @dataclass
 class Device:
     key: str                        # full DCS name including GUID
@@ -53,6 +61,9 @@ class Module:
     warnings: list[str] = field(default_factory=list)
     # DCS's own camera/UI defaults: left off the pages, but they still fire in game.
     hidden: dict[str, list[Binding]] = field(default_factory=dict)
+
+    # Everything the aircraft offers; empty when DCS's own profiles could not be read.
+    functions: set[Function] = field(default_factory=set)
 
     def count(self) -> int:
         return sum(len(b) for b in self.bindings.values())

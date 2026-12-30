@@ -42,7 +42,8 @@ JSON, because it is readable and hand-editable and the data is small. Root:
 `config.json` keys: `theme`, `logo`, `saved_games`, `install_dir`, `output_dir`,
 `include_defaults`, `online_search`, `page_style`, `hardware_overrides` (device -> component),
 `excluded_devices`, `included_devices`, `custom_names`, `positions` (device -> where it sits),
-`intended_doubles`, `backup_dir`, `grips` (module -> device -> grip),
+`intended_doubles`, `unneeded_functions`, `hand_controls` (throttle/collective/both owned),
+`left_hand` (module -> the same three, used only when both are owned), `backup_dir`, `grips` (module -> device -> grip),
 `images` (item -> files, selected), `hotspots` (callout id -> image, points 0..1),
 `control_names`, `modules` (selected, install).
 
@@ -107,6 +108,7 @@ entry, and the step can be retried.
 | `PageSet`, `Row` | renderer input |
 | `InstallItem` | one planned copy |
 | `conflicts.Conflict`, `Controller` | double bindings (`core/conflicts.py`, read only) |
+| `missing.Missing`, `Basic` | advice on unbound functions (`core/missing.py`, read only): `BASICS` are name patterns matched against `Module.functions`, the command list of the DCS profile |
 | `backup.Backup`, `Difference` | zip of `Config\Input` with SHA-256 per file; restore makes a safety backup first (`core/backup.py`) |
 | `Config` | persistence |
 | `KneeboardService`, `Profile`, `GeneratedModule` | application logic |
