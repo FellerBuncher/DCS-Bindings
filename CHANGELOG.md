@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.0 - 2026-12-30
 
 - Added a [license](LICENSE): free to use and share unchanged, not to change.
 - At startup the app looks on GitHub for a newer version and, if there is one, shows a button that
