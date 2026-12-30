@@ -1,0 +1,72 @@
+# Tests and builds a version, then attaches the exes to its release on GitHub.
+# The release stays a draft: check the files, then publish it by hand.
+name: Build release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag, such as v1.5.0
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Install
+        run: |
+          python -m venv .venv
+          .venv\Scripts\python.exe -m pip install --quiet -r requirements.txt pyinstaller
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $version = .venv\Scripts\python.exe -c "import dcskb; print(dcskb.__version__)"
+          if ("v$version" -ne $env:TAG) { throw "The code is version $version, the tag is $env:TAG." }
+
+      - name: Test
+        run: .venv\Scripts\python.exe -m pytest -q
+
+      - name: Build
+        run: .\build.ps1
+
+      - name: Checksums
+        run: |
+          $lines = foreach ($name in 'DCS-Bindings.exe', 'DCS-ButtonBox.exe') {
+            "$((Get-FileHash "dist\$name").Hash.ToLower())  $name"
+          }
+          [IO.File]::WriteAllText("$PWD\dist\SHA256SUMS.txt", ($lines -join "`n") + "`n")
+          $lines
+
+      - name: Attach to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $draft = gh release view $env:TAG --json isDraft --jq .isDraft
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $env:TAG --draft --verify-tag --title "DCS-Bindings $($env:TAG.TrimStart('v'))" --notes "See CHANGELOG.md."
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          } elseif ($draft -ne 'true') {
+            throw "$env:TAG is already published; its files are left alone."
+          }
+          gh release upload $env:TAG dist\DCS-Bindings.exe dist\DCS-ButtonBox.exe dist\SHA256SUMS.txt --clobber
+          if ($LASTEXITCODE -ne 0) { exit 1 }
