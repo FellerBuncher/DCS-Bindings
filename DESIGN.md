@@ -18,6 +18,7 @@ dcskb/
     render.py           page layout (Pillow)
     installer.py        plan / execute copy with conflict handling
     storage.py          JSON configuration
+    update.py           is there a newer release on GitHub (asks only, installs nothing)
     service.py          KneeboardService: the only API the UI uses
     models.py           dataclasses
   data/                 hardware.json, modules.json
@@ -40,7 +41,7 @@ JSON, because it is readable and hand-editable and the data is small. Root:
 | `hardware.d\*.json` | optional user hardware packs |
 
 `config.json` keys: `theme`, `logo`, `saved_games`, `install_dir`, `output_dir`,
-`include_defaults`, `online_search`, `page_style`, `hardware_overrides` (device -> component),
+`include_defaults`, `online_search`, `check_updates`, `page_style`, `hardware_overrides` (device -> component),
 `excluded_devices`, `included_devices`, `custom_names`, `positions` (device -> where it sits),
 `intended_doubles`, `unneeded_functions`, `hand_controls` (throttle/collective/both owned),
 `left_hand` (module -> the same three, used only when both are owned), `backup_dir`, `grips` (module -> device -> grip),

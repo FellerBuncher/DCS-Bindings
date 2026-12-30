@@ -7,13 +7,14 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QProcess, QThreadPool, QTimer, Qt
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtCore import QEvent, QProcess, QThreadPool, QTimer, QUrl, Qt
+from PySide6.QtGui import QDesktopServices, QIcon, QPixmap
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QListWidget,
                                QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar,
                                QStackedWidget, QVBoxLayout, QWidget)
 
 from .. import APP_NAME, __version__
+from ..core import update
 from ..core.livepad import ControllerReader
 from ..core.service import KneeboardService
 from .backup_dialog import BackupDialog
@@ -36,6 +37,8 @@ class MainWindow(QMainWindow):
         self.generated: list = []
         self.busy = False
         self._task = None
+        self._update_task = None
+        self.release: update.Release | None = None
         self.box_tool: QProcess | None = None
         self.index = 0
         self.setWindowTitle(f"{APP_NAME} {__version__}")
@@ -112,6 +115,11 @@ class MainWindow(QMainWindow):
         title.setObjectName("appTitle")
         row.addWidget(title)
         row.addStretch()
+        self.update_button = button("", self.open_release, primary=True)
+        self.update_button.setToolTip("Opens the download page in your browser. Your settings are "
+                                      "kept when you replace the app.")
+        self.update_button.hide()
+        row.addWidget(self.update_button)
         self.setups_button = button("Saved setups…", self.open_setups)
         row.addWidget(self.setups_button)
         self.backup_button = button("Back up / restore bindings…", self.open_backups)
@@ -147,6 +155,36 @@ class MainWindow(QMainWindow):
         self.log_view.hide()
         column.addWidget(self.log_view)
         return footer
+
+    # -- newer version ---------------------------------------------------------
+    def check_for_update(self):
+        """Look in the background. Being offline is no problem and only goes to the log."""
+        if not self.service.config["check_updates"] or self._update_task is not None:
+            return
+        task = Task(lambda log, progress: update.newer_release())
+        task.setAutoDelete(False)
+        self._update_task = task
+        task.signals.done.connect(self._update_checked, Qt.QueuedConnection)
+        task.signals.failed.connect(self._update_failed, Qt.QueuedConnection)
+        QThreadPool.globalInstance().start(task)
+
+    def _update_checked(self, release):
+        self._update_task = None
+        self.release = release
+        if release is None:
+            self.log("This is the latest version.")
+            return
+        self.log(f"Version {release.version} is available: {release.page}")
+        self.update_button.setText(f"Version {release.version} is available…")
+        self.update_button.show()
+
+    def _update_failed(self, message: str):
+        self._update_task = None
+        self.log(f"Could not check for a newer version: {message}.")
+
+    def open_release(self):
+        if self.release:
+            QDesktopServices.openUrl(QUrl(self.release.page))
 
     # -- navigation ----------------------------------------------------------
     def go_to(self, row: int):
@@ -431,4 +469,5 @@ def run() -> int:
 
     sys.excepthook = excepthook
     window.showMaximized() if window._maximize else window.show()
+    window.check_for_update()
     return app.exec()

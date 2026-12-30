@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from dcskb.core import combined, missing, panel, schematics, setups
+from dcskb.core import combined, missing, panel, schematics, setups, update
 from dcskb.core import backup, cleanup, images, installer, luatable, reminder
 from dcskb.core.detect import connected_devices, detect_installations
 from dcskb.core.gripmap import suggest, translate
@@ -1435,3 +1435,41 @@ def test_switches_turn_sideways():
     panel.turn(switch)
     assert not panel.sideways(switch) and panel.spots([switch]) == upright
 
+
+def github_answers(monkeypatch, status=200, data=None, error=None):
+    def get(url, **options):
+        assert url == update.LATEST and options["timeout"]
+        if error:
+            raise error
+        response = update.requests.Response()
+        response.status_code = status
+        response._content = json.dumps(data).encode()
+        return response
+    monkeypatch.setattr(update.requests, "get", get)
+
+
+@pytest.mark.parametrize("tag, newer", [
+    ("v1.4.2", True), ("v1.10.0", True), ("2.0", True), ("v1.4.1", False), ("v1.4", False),
+    ("v1.3.9", False)])
+def test_newer_release_is_noticed(monkeypatch, tag, newer):
+    github_answers(monkeypatch, data={"tag_name": tag, "html_url": "https://evil.example/"})
+    release = update.newer_release("1.4.1")
+    assert bool(release) == newer
+    if newer:
+        assert release.version == tag.lstrip("v")
+        assert release.page == f"https://github.com/{update.REPOSITORY}/releases/tag/{tag}"
+
+
+def test_same_version_written_differently_is_not_newer(monkeypatch):
+    github_answers(monkeypatch, data={"tag_name": "v1.5.0"})
+    assert update.newer_release("1.5") is None
+
+
+@pytest.mark.parametrize("answer", [
+    {"status": 404, "data": {"message": "Not Found"}}, {"status": 403, "data": {}},
+    {"data": {"tag_name": "../../evil"}}, {"data": {}}, {"data": []},
+    {"error": update.requests.ConnectionError("offline")}])
+def test_failed_update_check_is_reported_as_such(monkeypatch, answer):
+    github_answers(monkeypatch, **answer)
+    with pytest.raises(ValueError):
+        update.newer_release("1.4.1")

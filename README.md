@@ -9,6 +9,11 @@ Take `DCS-Bindings.exe` (and, to build button boxes separately, `DCS-ButtonBox.e
 latest [release](https://github.com/FellerBuncher/DCS-Bindings/releases/latest). Needs 64-bit
 Windows 10 or 11. Changes per version are in [CHANGELOG.md](CHANGELOG.md).
 
+At startup the app asks GitHub for the latest release. If that is newer, a button at the top opens
+its download page; nothing is downloaded or replaced by itself. Untick *Look for a newer version* on
+the *Welcome* step to switch it off. The check only sees **public** releases, in the repository named
+in `dcskb/core/update.py`.
+
 ## Single .exe
 
 `DCS-Bindings.exe` runs on its own, without Python. Copy it anywhere; settings stay

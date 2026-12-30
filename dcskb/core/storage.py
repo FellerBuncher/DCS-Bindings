@@ -23,6 +23,7 @@ DEFAULTS: dict = {
     "reminder_dir": "",          # empty = the desktop
     "include_defaults": True,
     "online_search": True,
+    "check_updates": True,       # ask GitHub for a newer release at startup
     "page_style": "day",
     "page_layout": "guide",      # or "table"
     "hardware_overrides": {},    # device key -> component id

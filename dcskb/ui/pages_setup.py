@@ -42,12 +42,22 @@ class WelcomePage(Page):
         row.addWidget(button("Use default logo", lambda: window.set_logo("")))
         row.addStretch()
         self.body.addLayout(row)
+        self.updates = QCheckBox("Look for a newer version on GitHub at startup")
+        self.updates.setChecked(self.service.config["check_updates"])
+        self.updates.toggled.connect(self._updates)
+        self.body.addWidget(self.updates)
         self.body.addWidget(hint(f"Your choices are saved in {window.service.config.path}"))
         if window.service.config.warning:
             self.body.addWidget(hint(window.service.config.warning, "warning"))
         for warning in window.service.hardware.warnings:
             self.body.addWidget(hint(warning, "warning"))
         self.body.addStretch()
+
+    def _updates(self, wanted):
+        self.service.config["check_updates"] = wanted
+        self.service.config.save()
+        if wanted:
+            self.window.check_for_update()
 
 
 class DetectionPage(Page):

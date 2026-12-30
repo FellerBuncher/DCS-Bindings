@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- At startup the app looks on GitHub for a newer version and, if there is one, shows a button that
+  opens its download page. Switch it off on the *Welcome* step.
 - *Your Setup* asks whether you have a throttle, a collective or both. An earlier answer is kept.
 - *Module Review* offers throttle, collective or both per aircraft only if you have both; with one
   of them the choice is gone.
