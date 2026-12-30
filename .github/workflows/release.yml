@@ -47,6 +47,29 @@ jobs:
       - name: Build
         run: .\build.ps1
 
+      - name: Start both exes
+        timeout-minutes: 4
+        env:
+          DCSKB_HOME: ${{ runner.temp }}\dcskb
+        run: |
+          foreach ($name in 'DCS-Bindings', 'DCS-ButtonBox') {
+            $want = "$name $($env:TAG.TrimStart('v'))"
+            $file = (Get-Item "dist\$name.exe").VersionInfo.FileVersion
+            if ("v$file" -ne $env:TAG) { throw "$name.exe says it is version $file." }
+            Start-Process "dist\$name.exe"
+            $title = ''
+            foreach ($try in 1..60) {
+              Start-Sleep 1
+              $title = (Get-Process $name -ErrorAction SilentlyContinue).MainWindowTitle | Where-Object { $_ } | Select-Object -First 1
+              if ($title -eq $want) { break }
+            }
+            if ($title -ne $want) { throw "$name.exe did not open its window (saw '$title')." }
+            Start-Sleep 5
+            if (-not (Get-Process $name -ErrorAction SilentlyContinue)) { throw "$name.exe closed by itself." }
+            "$name.exe opened: $title"
+            Stop-Process -Name $name -Force
+          }
+
       - name: Checksums
         run: |
           $lines = foreach ($name in 'DCS-Bindings.exe', 'DCS-ButtonBox.exe') {
