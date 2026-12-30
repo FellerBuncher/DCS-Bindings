@@ -216,3 +216,7 @@ names belong to their owners; this tool is not affiliated with them.
 ```
 
 Design details: [DESIGN.md](DESIGN.md).
+
+## License
+
+Free to use, but not to change: see [LICENSE](LICENSE). Parts made by others keep their own licences.
